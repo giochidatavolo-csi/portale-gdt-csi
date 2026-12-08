@@ -32,9 +32,14 @@ const PILL = {
   'Confermato': 'g', 'Concluso': 'b', 'Annullato': 'r', 'In preparazione': 'y',
   'Programmato': 'y', 'Iscrizioni aperte': 'g', 'In corso': 'g'
 };
+function eur(v) { const n = Number(String(v).replace(',', '.')); return isNaN(n) ? esc(v) : n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' }); }
+function parseFiles(v) { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function kb(n) { n = Number(n) || 0; return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
 function displayVal(f, v, short) {
   if (v == null || v === '') return '';
+  if (f.id === 'importo') return eur(v);
   switch (f.type) {
+    case 'file': { const n = parseFiles(v).length; return n ? '📎 ' + n : ''; }
     case 'date': return esc(fmtDate(v));
     case 'select': return PILL[v] ? `<span class="pill ${PILL[v]}">${esc(v)}</span>` : esc(v);
     case 'persone': return esc(String(v).split(',').filter(Boolean).map(personName).join(', '));
@@ -130,7 +135,9 @@ async function renderEntity(k, reload) {
     ${isAdmin() ? `<select id="terr"><option value="">Tutti i territori</option>${territori().map(t => `<option ${t === S.terr ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
     <button class="btn" title="Aggiorna" onclick="renderEntity('${k}',true)">↻</button>
     <button class="btn" onclick="exportCsv('${k}')">Esporta CSV</button>
-    ${canCreate ? `<button class="btn primary" onclick="openForm('${k}')">+ Nuovo</button>` : ''}</div>
+    ${canCreate ? (k === 'fatture'
+      ? `<button class="btn primary" onclick="openForm('fatture',null,'Fattura')">+ Fattura / ricevuta</button><button class="btn primary" onclick="openRimborso(null)">+ Rimborso spese</button>`
+      : `<button class="btn primary" onclick="openForm('${k}')">+ Nuovo</button>`) : ''}</div>
     <div class="panel" id="list"></div>`;
   $('#q').addEventListener('input', e => { S.q = e.target.value; renderList(k); });
   if ($('#terr')) $('#terr').addEventListener('change', e => { S.terr = e.target.value; renderList(k); });
@@ -168,27 +175,37 @@ function renderList(k) {
 }
 
 /* ===================== FORM ===================== */
-function openForm(k, id) {
+const TIPI_RIMB = ['Rimborso spese'];
+function attivoPer(f, tipo) { return !f.per || f.per.indexOf(tipo) >= 0; }
+function openForm(k, id, tipoNuovo) {
   const E = S.me.entities[k], r = id ? (S.data[k] || []).find(x => x.id === id) : null;
   if (id && !r) return toast('Record non trovato', true);
-  const ro = r ? !r._canWrite : false, rec = r || {};
+  if (k === 'fatture' && TIPI_RIMB.indexOf(r ? r.tipo : tipoNuovo) >= 0) return openRimborso(id);
+  const ro = r ? !r._canWrite : false, rec = r ? Object.assign({}, r) : (tipoNuovo ? { tipo: tipoNuovo } : {});
+  const tipo = rec.tipo || '';
   const terrField = isAdmin()
     ? `<div class="field"><label>Territorio</label><input name="__territorio" list="terrlist" value="${esc(rec.territorio || S.terr || '')}" ${ro ? 'disabled' : ''}><datalist id="terrlist">${territori().map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>`
     : '';
-  openModal(`<div class="head"><h2>${r ? esc(E.title) : 'Nuovo – ' + esc(E.title)}</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
+  openModal(`<div class="head"><h2>${k === 'fatture' ? (r ? esc(r.tipo) : 'Nuova fattura / ricevuta') : (r ? esc(E.title) : 'Nuovo – ' + esc(E.title))}</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
     ${ro ? '<div class="note">Puoi solo consultare questo record.</div>' : ''}
-    <form id="form" class="form" onsubmit="return false">${E.fields.map(f => fieldHtml(f, rec[f.id] || (!r && f.default) || '', ro || (f.gestione && !gestore()))).join('')}${terrField}</form>
+    <form id="form" class="form" onsubmit="return false">${E.fields.filter(f => attivoPer(f, tipo)).map(f => fieldHtml(f, rec[f.id] || (!r && f.default) || '', ro || (f.gestione && !gestore()), k, r ? r.id : '', f.id === 'tipo' && k === 'fatture')).join('')}${terrField}</form>
     ${r ? `<div class="meta">${r.territorio ? 'Territorio: ' + esc(r.territorio) + ' · ' : ''}Creato da ${esc(r.proprietario)} il ${esc(fmtDate(r.creato))} · ultima modifica ${esc(fmtDate(r.aggiornato))} di ${esc(r.aggiornatoDa)}</div>` : ''}
     <div class="actions">${r && !ro ? `<button class="btn danger" onclick="removeRec('${k}','${esc(r.id)}',this)">Elimina</button>` : ''}<span class="sp"></span>
       <button class="btn" onclick="closeModal()">Annulla</button>${ro ? '' : `<button class="btn primary" onclick="saveRec('${k}',${r ? `'${esc(r.id)}'` : 'null'},this)">Salva</button>`}</div>`);
   const first = $('#form input:not([disabled]), #form select:not([disabled])'); if (first && !r) first.focus();
 }
-function fieldHtml(f, v, ro) {
+function fileBoxHtml(f, v, ro, k, recId) {
+  const files = parseFiles(v);
+  return `<div class="files" data-file="${f.id}">${files.map(x => `<div class="fileitem" data-id="${esc(x.id)}"><a href="#" onclick="dl('${k}','${esc(recId)}','${esc(x.id)}');return false">${esc(x.name)}</a> <span class="muted small">${kb(x.size)}</span>${ro ? '' : ` <button type="button" class="icon" title="Rimuovi" onclick="this.parentNode.classList.toggle('del')">✕</button>`}</div>`).join('')}
+    ${ro ? (files.length ? '' : '<span class="muted small">Nessun file</span>') : `<input type="file" ${f.multi ? 'multiple' : ''} accept="${esc(f.accept || '')}" data-filein="${f.id}"><div class="muted small">Max 8 MB per file${f.multi ? ', puoi selezionarne più di uno' : ''}.</div>`}</div>`;
+}
+function fieldHtml(f, v, ro, k, recId, soloDoc) {
   v = v == null ? '' : String(v);
   const dis = ro ? 'disabled' : '', req = f.req ? ' <span class="req">*</span>' : '', name = `name="${f.id}"`;
   let inp;
-  if (f.type === 'textarea') inp = `<textarea ${name} rows="3" ${dis}>${esc(v)}</textarea>`;
-  else if (f.type === 'select') inp = `<select ${name} ${dis}><option value="">—</option>${f.options.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  if (f.type === 'file') inp = fileBoxHtml(f, v, ro, k, recId);
+  else if (f.type === 'textarea') inp = `<textarea ${name} rows="3" ${dis}>${esc(v)}</textarea>`;
+  else if (f.type === 'select') inp = `<select ${name} ${dis}><option value="">—</option>${f.options.filter(o => !soloDoc || TIPI_RIMB.indexOf(o) < 0 || o === v).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   else if (f.type === 'persone') {
     const sel = v.split(',').filter(Boolean), dir = S.me.directory || [];
     const extra = sel.filter(id => !dir.some(p => p.id === id)).map(id => ({ id: id, nome: id }));
@@ -200,12 +217,34 @@ function fieldHtml(f, v, ro) {
     const t = { email: 'email', tel: 'tel', url: 'url', date: 'date', number: 'number' }[f.type] || 'text';
     inp = `<input type="${t}" ${name} value="${esc(v)}" ${dis}>`;
   }
-  const full = f.type === 'textarea' || f.type === 'persone';
+  const full = f.type === 'textarea' || f.type === 'persone' || f.type === 'file';
   return `<div class="field${full ? ' full' : ''}"><label>${esc(f.label)}${req}</label>${inp}</div>`;
+}
+function readFile(file) {
+  return new Promise((res, rej) => {
+    if (file.size > 8 * 1024 * 1024) return rej(new Error('Il file "' + file.name + '" supera 8 MB.'));
+    const fr = new FileReader();
+    fr.onload = () => res({ name: file.name, mime: file.type || 'application/octet-stream', data: String(fr.result).split(',')[1] });
+    fr.onerror = () => rej(new Error('Impossibile leggere ' + file.name));
+    fr.readAsDataURL(file);
+  });
+}
+async function readFiles(form, E) {
+  const out = {};
+  for (const f of E.fields.filter(x => x.type === 'file')) {
+    const box = form.querySelector(`[data-file="${f.id}"]`);
+    if (!box) continue;
+    const keep = [...box.querySelectorAll('.fileitem:not(.del)')].map(d => d.dataset.id);
+    const inp = box.querySelector('input[type=file]');
+    const add = inp ? await Promise.all([...inp.files].map(readFile)) : [];
+    out[f.id] = { keep: keep, add: add };
+  }
+  return out;
 }
 function readForm(E) {
   const form = $('#form'), rec = {};
   E.fields.forEach(f => {
+    if (f.type === 'file') return;
     if (f.type === 'persone') {
       const box = form.querySelector(`[data-persone="${f.id}"]`);
       rec[f.id] = box ? [...box.querySelectorAll('input:checked')].map(i => i.value).join(',') : '';
@@ -214,13 +253,24 @@ function readForm(E) {
   if (form.elements.__territorio) rec.territorio = form.elements.__territorio.value.trim();
   return rec;
 }
+function fileMissing(form, f) {
+  const box = form.querySelector(`[data-file="${f.id}"]`);
+  if (!box) return false;
+  const inp = box.querySelector('input[type=file]');
+  return !box.querySelector('.fileitem:not(.del)') && !(inp && inp.files.length);
+}
 async function saveRec(k, id, btn) {
-  const E = S.me.entities[k], rec = readForm(E);
-  const miss = E.fields.filter(f => f.req && !(f.gestione && !gestore()) && !rec[f.id]).map(f => f.label);
+  const E = S.me.entities[k], form = $('#form'), rec = readForm(E);
+  const old = id ? (S.data[k] || []).find(x => x.id === id) : null;
+  if (!rec.tipo && old) rec.tipo = old.tipo;
+  if (TIPI_RIMB.indexOf(rec.tipo) >= 0) rec.importo = String(rimbCalc());
+  const vis = E.fields.filter(f => attivoPer(f, rec.tipo || '') && !(f.gestione && !gestore()) && f.req);
+  const miss = vis.filter(f => f.type === 'file' ? fileMissing(form, f) : !rec[f.id]).map(f => f.label);
   if (miss.length) return toast('Compila: ' + miss.join(', '), true);
   if (id) rec.id = id;
   btn.disabled = true; btn.textContent = 'Salvataggio…';
   try {
+    Object.assign(rec, await readFiles(form, E));
     const saved = await api('save', { entity: k, record: rec });
     const list = S.data[k] || (S.data[k] = []), i = list.findIndex(x => x.id === saved.id);
     if (i >= 0) list[i] = saved; else list.unshift(saved);
@@ -243,10 +293,173 @@ function exportCsv(k) {
   const val = (f, r) => f.type === 'persone' ? String(r[f.id]).split(',').filter(Boolean).map(personName).join(', ') : r[f.id];
   const lines = [head].concat(rows.map(r => E.fields.map(f => val(f, r)).concat([r.territorio, r.proprietario, r.aggiornato])))
     .map(l => l.map(c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(';'));
-  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = k + '-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/* ===================== ALLEGATI ===================== */
+async function dl(k, recId, fileId) {
+  toast('Download in corso…');
+  try {
+    const f = await api('file', { entity: k, id: recId, fileId: fileId });
+    const bin = atob(f.data), arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([arr], { type: f.mime }));
+    a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ===================== MODULO RIMBORSO SPESE ===================== */
+function inLettere(n) {
+  const u = ['', 'uno', 'due', 'tre', 'quattro', 'cinque', 'sei', 'sette', 'otto', 'nove', 'dieci', 'undici', 'dodici', 'tredici', 'quattordici', 'quindici', 'sedici', 'diciassette', 'diciotto', 'diciannove'];
+  const d = ['', '', 'venti', 'trenta', 'quaranta', 'cinquanta', 'sessanta', 'settanta', 'ottanta', 'novanta'];
+  const s100 = x => { if (x < 20) return u[x]; let t = d[Math.floor(x / 10)]; const r = x % 10; if (r === 1 || r === 8) t = t.slice(0, -1); return t + (r === 3 ? 'tré' : u[r]); };
+  const s1000 = x => { const c = Math.floor(x / 100), r = x % 100; let t = c ? (c === 1 ? 'cento' : u[c] + 'cento') : ''; if (c && Math.floor(r / 10) === 8) t = t.slice(0, -1); return t + s100(r); };
+  n = Math.round((Number(n) || 0) * 100) / 100;
+  const int = Math.floor(n), cent = Math.round((n - int) * 100);
+  const m = Math.floor(int / 1e6), k = Math.floor(int % 1e6 / 1000), h = int % 1000;
+  let t = (m ? (m === 1 ? 'unmilione' : s1000(m) + 'milioni') : '') + (k ? (k === 1 ? 'mille' : s1000(k) + 'mila') : '') + s1000(h);
+  return (t || 'zero') + '/' + String(cent).padStart(2, '0');
+}
+const RN = id => { const el = $('#form') && $('#form').elements[id]; const n = Number(String(el ? el.value : '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+function rimbCalc() {
+  const T = S.me.tariffaKm || 0.27;
+  const auto = (RN('r_km') + RN('r_kmLoco')) * T, ped = RN('r_pedAndata') + RN('r_pedRitorno');
+  const tot = Math.round((auto + ped + RN('r_treno') + RN('r_aereo') + RN('r_alberghi')) * 100) / 100;
+  const set = (id, v) => { const el = $('#' + id); if (el) el.textContent = eur(v); };
+  set('c_auto', auto); set('c_ped', ped); set('c_tot', tot);
+  const l = $('#form').elements.r_totaleLettere;
+  if (l && !l.dataset.manual) l.value = tot ? inLettere(tot) + ' euro' : '';
+  return tot;
+}
+async function mieiDati() {
+  if (!S.me.entities.anagrafica) return {};
+  try {
+    if (!S.data.anagrafica) S.data.anagrafica = await api('list', { entity: 'anagrafica' });
+    const me = S.me.user.email;
+    return S.data.anagrafica.find(r => r.proprietario === me) || S.data.anagrafica.find(r => String(r.email).toLowerCase() === me) || {};
+  } catch (e) { return {}; }
+}
+async function openRimborso(id) {
+  const k = 'fatture', E = S.me.entities[k];
+  const r = id ? (S.data[k] || []).find(x => x.id === id) : null;
+  if (id && !r) return toast('Record non trovato', true);
+  const ro = r ? !r._canWrite : false;
+  let v = r ? Object.assign({}, r) : null;
+  if (!v) {
+    const a = await mieiDati(), oggi = new Date().toISOString().slice(0, 10);
+    const nome = [a.nome, a.cognome].filter(Boolean).join(' ') || S.me.user.nome || '';
+    v = { tipo: 'Rimborso spese', data: oggi, r_nome: nome, r_cf: a.codiceFiscale || '', r_qualifica: a.qualifica || '', r_tessera: a.tessera || '',
+      r_email: a.email || S.me.user.email, r_telefono: a.telefono || '', r_indirizzo: a.indirizzo || '', r_intestatario: nome, r_iban: a.iban || '',
+      r_luogoData: '' };
+  }
+  const F = id => E.fields.find(f => f.id === id);
+  const dis = ro ? 'disabled' : '';
+  const inp = (id, cls, type, ph) => `<input name="${id}" class="mi ${cls || ''}" type="${type || 'text'}" value="${esc(v[id] || '')}" placeholder="${esc(ph || '')}" ${dis}>`;
+  const num = (id, ph) => `<input name="${id}" class="mi n" type="number" step="0.01" min="0" value="${esc(v[id] || '')}" placeholder="${ph || '0,00'}" ${dis}>`;
+  const firma = parseFiles(v.r_firma)[0];
+  const gest = E.fields.filter(f => f.gestione);
+  openModal(`<div class="head"><h2>${r ? 'Rimborso spese' : 'Nuovo rimborso spese'}</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
+    ${ro ? '<div class="note">Puoi solo consultare questa richiesta.</div>' : '<div class="note">I tuoi dati sono precompilati dall\'Anagrafica: controllali. I totali si calcolano da soli.</div>'}
+    <form id="form" class="mod" onsubmit="return false">
+      <input type="hidden" name="tipo" value="Rimborso spese"><input type="hidden" name="data" value="${esc(v.data || '')}"><input type="hidden" name="importo" value="${esc(v.importo || '')}">
+      <h3 class="mt">MODULO RICHIESTA RIMBORSO SPESE</h3>
+      <div class="mr"><b>Il sottoscritto</b>${inp('r_nome', 'w2', 'text', 'Nome e Cognome')}<b>C.F.</b>${inp('r_cf', '', 'text', 'CODICE FISCALE')}</div>
+      <div class="mr"><b>Qualifica</b>${inp('r_qualifica', 'w2')}<b>N° Tessera</b>${inp('r_tessera')}</div>
+      <div class="mr"><b>Email</b>${inp('r_email', 'w2', 'email')}<b>Telefono</b>${inp('r_telefono', '', 'tel')}</div>
+      <div class="mr"><b>Indirizzo di residenza</b>${inp('r_indirizzo', 'w3', 'text', 'via, CAP, città e prov.')}</div>
+      <div class="mr"><span>Incaricato e autorizzato dal Dirigente</span>${inp('r_dirigente', 'w2', 'text', 'nome dirigente')}<b>DICHIARA</b><span>di aver partecipato all'iniziativa</span></div>
+      <table class="mt-tab"><tr><th>DATA</th><th>DESTINAZIONE</th><th>INIZIATIVA</th></tr>
+        <tr><td>${inp('r_dataIniziativa', '', 'date')}</td><td>${inp('r_destinazione')}</td><td><input name="attivita" class="mi" value="${esc(v.attivita || '')}" ${dis}></td></tr></table>
+      <p><b>CHIEDE</b><br>al Centro Sportivo Italiano APS – Via della Conciliazione, 1 - 00193 Roma – C.F: 80059280588 il rimborso delle seguenti spese:</p>
+      <div class="mr"><b>Viaggio in auto</b><span>insieme a</span>${inp('r_passeggeri', 'w3', 'text', 'nome passeggero/i')}</div>
+      <div class="mr"><span>Da</span>${inp('r_autoDa', 'w2')}<span>a</span>${inp('r_autoA', 'w2')}</div>
+      <div class="mr"><b>Totale Km Viaggio A/R</b>${num('r_km', '0')}<span>+ Km loco</span>${num('r_kmLoco', '0')}<span>× ${eur(S.me.tariffaKm || 0.27)}</span><span class="tot">€ <b id="c_auto"></b></span></div>
+      <div class="mr"><b>Pedaggi: Andata €</b>${num('r_pedAndata')}<span>+ Ritorno €</span>${num('r_pedRitorno')}<span class="tot">€ <b id="c_ped"></b></span></div>
+      <div class="mr"><b>Viaggio A/R Bus e/o Treno</b><span>da</span>${inp('r_trenoDa')}<span>a</span>${inp('r_trenoA')}<span class="tot">€ ${num('r_treno')}</span></div>
+      <div class="mr"><b>Viaggio A/R Aereo</b><span>da</span>${inp('r_aereoDa')}<span>a</span>${inp('r_aereoA')}<span class="tot">€ ${num('r_aereo')}</span></div>
+      <div class="mr"><i class="muted small">(il viaggio aereo deve essere autorizzato preventivamente)</i></div>
+      <div class="mr"><b>Alberghi, pasti e varie</b><span class="tot">€ ${num('r_alberghi')}</span></div>
+      <div class="mr mtot"><b>TOTALE DA RIMBORSARE</b><span>€ <b id="c_tot"></b></span></div>
+      <div class="mr"><i>(totale da rimborsare in lettere)</i>${inp('r_totaleLettere', 'w3', 'text', 'es. duecento/00 euro')}</div>
+      <p class="nb">N.B.: verranno rimborsate solo le spese documentate da titoli di viaggio, scontrini, fatture, ricevute. Laddove la documentazione comprovante la spesa dovesse essere smarrita si rende necessaria apposita dichiarazione di smarrimento sotto la responsabilità dell'interessato.</p>
+      <div class="mr"><b>Luogo e data</b>${inp('r_luogoData', 'w2', 'text', 'es. Rubiera, ' + new Date().toLocaleDateString('it-IT'))}</div>
+      <div class="field full"><label>Firma del richiedente (immagine PNG) <span class="req">*</span></label>
+        <div class="files" data-file="r_firma">${firma ? `<div class="fileitem" data-id="${esc(firma.id)}"><img id="firmaPrev" class="firma" alt="firma"> <a href="#" onclick="dl('fatture','${esc(r ? r.id : '')}','${esc(firma.id)}');return false">${esc(firma.name)}</a></div>` : '<img id="firmaPrev" class="firma hidden" alt="firma">'}
+        ${ro ? '' : '<input type="file" accept="image/png" data-filein="r_firma" onchange="anteprimaFirma(this)">'}</div></div>
+      <div class="field full"><label>${esc(F('allegati').label)}</label>${fileBoxHtml(F('allegati'), v.allegati, ro, k, r ? r.id : '')}</div>
+      <h4>Dati per il pagamento</h4>
+      <div class="mr"><span>Bonifico su Conto Corrente intestato a:</span>${inp('r_intestatario', 'w3')}</div>
+      <div class="mr"><b>IBAN</b>${inp('r_iban', 'w3', 'text', 'IT00 A000 0000 0000 0000 0000 000')}</div>
+      ${gest.length ? `<h4>Gestione</h4><div class="form">${gest.map(f => fieldHtml(f, v[f.id] || (!r && f.default) || '', ro || !gestore(), k, r ? r.id : '')).join('')}</div>` : ''}
+    </form>
+    ${r ? `<div class="meta">Creato da ${esc(r.proprietario)} il ${esc(fmtDate(r.creato))} · ultima modifica ${esc(fmtDate(r.aggiornato))} di ${esc(r.aggiornatoDa)}</div>` : ''}
+    <div class="actions">${r && !ro ? `<button class="btn danger" onclick="removeRec('fatture','${esc(r.id)}',this)">Elimina</button>` : ''}<span class="sp"></span>
+      <button class="btn" onclick="stampaRimborso()">Stampa / PDF</button><button class="btn" onclick="closeModal()">Annulla</button>
+      ${ro ? '' : `<button class="btn primary" onclick="saveRec('fatture',${r ? `'${esc(r.id)}'` : 'null'},this)">Salva e invia</button>`}</div>`);
+  $('#modal .box').classList.add('wide');
+  const form = $('#form');
+  form.addEventListener('input', e => { if (e.target.name === 'r_totaleLettere') e.target.dataset.manual = e.target.value ? '1' : ''; rimbCalc(); });
+  if (r && r.r_totaleLettere) form.elements.r_totaleLettere.dataset.manual = '1';
+  rimbCalc();
+  if (firma && r) api('file', { entity: k, id: r.id, fileId: firma.id }).then(f => { const img = $('#firmaPrev'); if (img) img.src = 'data:' + f.mime + ';base64,' + f.data; }).catch(() => {});
+}
+function anteprimaFirma(inp) {
+  const f = inp.files[0], img = $('#firmaPrev');
+  if (!f || !img) return;
+  if (!/png$/i.test(f.type)) { toast('La firma deve essere un file PNG', true); inp.value = ''; return; }
+  const fr = new FileReader(); fr.onload = () => { img.src = fr.result; img.classList.remove('hidden'); }; fr.readAsDataURL(f);
+  const old = inp.parentNode.querySelector('.fileitem'); if (old) old.classList.add('del');
+}
+function stampaRimborso() {
+  const el = $('#form').elements, g = id => esc(el[id] ? el[id].value : ''), T = S.me.tariffaKm || 0.27;
+  const tot = rimbCalc(), auto = (RN('r_km') + RN('r_kmLoco')) * T, ped = RN('r_pedAndata') + RN('r_pedRitorno');
+  const img = $('#firmaPrev'), firma = img && img.src && !img.classList.contains('hidden') ? `<img src="${img.src}" style="max-height:60px">` : '';
+  const L = (x, w) => `<span class="l" style="min-width:${w || 120}px">${x || '&nbsp;'}</span>`;
+  const e2 = n => n ? n.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0,00';
+  const html = `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Rimborso spese – ${g('r_nome')}</title><style>
+    body{font-family:'Times New Roman',serif;font-size:13px;color:#111;margin:0}.p{max-width:720px;margin:20px auto;padding:10px 24px}
+    h1{text-align:center;font-size:17px;letter-spacing:1px;border-bottom:2px solid #111;padding-bottom:6px;margin:10px 0 16px}
+    .r{display:flex;gap:8px;align-items:flex-end;margin:7px 0}.l{border-bottom:1px solid #333;flex:1;padding:0 4px;font-family:Arial,sans-serif;font-size:12px}
+    .e{margin-left:auto;display:flex;gap:6px;min-width:110px}.e .l{text-align:right;flex:none;min-width:80px}
+    table{width:100%;border-collapse:collapse;margin:10px 0}td,th{border:1px solid #333;padding:5px;font-family:Arial,sans-serif;font-size:12px}th{font-family:'Times New Roman',serif}
+    .nb{font-style:italic;font-size:11px;border-left:3px solid #999;padding-left:8px;margin:14px 0}.sig{display:flex;justify-content:space-between;gap:40px;margin-top:22px;text-align:center;font-size:12px}
+    .sig div{flex:1}.sig .s{border-bottom:1px solid #333;height:64px;display:flex;align-items:flex-end;justify-content:center}.c{text-align:center;font-style:italic;font-size:11px;margin:16px 0}
+    @media print{.p{margin:0}button{display:none}}</style></head><body><div class="p">
+    <h1>MODULO RICHIESTA RIMBORSO SPESE</h1>
+    <div class="r"><b>Il sottoscritto</b>${L(g('r_nome'), 260)}<b>C.F.</b>${L(g('r_cf'), 150)}</div>
+    <div class="r"><b>Qualifica</b>${L(g('r_qualifica'), 260)}<b>N° Tessera</b>${L(g('r_tessera'), 120)}</div>
+    <div class="r"><b>Email</b>${L(g('r_email'), 260)}<b>Telefono</b>${L(g('r_telefono'), 120)}</div>
+    <div class="r"><b>Indirizzo di residenza</b>${L(g('r_indirizzo'))}</div>
+    <div class="r">Incaricato e autorizzato dal Dirigente ${L(g('r_dirigente'), 160)} <b>DICHIARA</b> di aver partecipato all'iniziativa</div>
+    <table><tr><th>DATA</th><th>DESTINAZIONE</th><th>INIZIATIVA</th></tr><tr><td>${esc(fmtDate(el.r_dataIniziativa.value))}</td><td>${g('r_destinazione')}</td><td>${g('attivita')}</td></tr></table>
+    <p><b>CHIEDE</b><br>al Centro Sportivo Italiano APS – Via della Conciliazione, 1 - 00193 Roma – C.F: 80059280588 il rimborso delle seguenti spese:</p>
+    <div class="r"><b>Viaggio in auto</b> insieme a ${L(g('r_passeggeri'))}</div>
+    <div class="r">Da ${L(g('r_autoDa'))} a ${L(g('r_autoA'))}</div>
+    <div class="r"><b>Totale Km Viaggio A/R</b>${L(g('r_km') || '0', 60)} + Km loco ${L(g('r_kmLoco') || '0', 60)} × € ${e2(T)}<span class="e">€ ${L(e2(auto))}</span></div>
+    <div class="r"><b>Pedaggi: Andata €</b>${L(g('r_pedAndata') || '0,00', 60)} + Ritorno € ${L(g('r_pedRitorno') || '0,00', 60)}<span class="e">€ ${L(e2(ped))}</span></div>
+    <div class="r"><b>Viaggio A/R Bus e/o Treno</b> da ${L(g('r_trenoDa'))} a ${L(g('r_trenoA'))}<span class="e">€ ${L(e2(RN('r_treno')))}</span></div>
+    <div class="r"><b>Viaggio A/R Aereo</b> da ${L(g('r_aereoDa'))} a ${L(g('r_aereoA'))}<span class="e">€ ${L(e2(RN('r_aereo')))}</span></div>
+    <div class="r"><i style="font-size:11px">(il viaggio aereo deve essere autorizzato preventivamente)</i></div>
+    <div class="r"><b>Alberghi, pasti e varie</b><span class="e">€ ${L(e2(RN('r_alberghi')))}</span></div>
+    <div class="r" style="margin-top:14px;font-size:15px"><b>TOTALE DA RIMBORSARE</b> € ${L('<b>' + e2(tot) + '</b>', 100)}</div>
+    <div class="r"><i>(totale da rimborsare in lettere)</i> ${L(g('r_totaleLettere'))}</div>
+    <p class="nb">N.B.: verranno rimborsate solo le spese documentate da titoli di viaggio, scontrini, fatture, ricevute. Laddove la documentazione comprovante la spesa dovesse essere smarrita si rende necessaria apposita dichiarazione di smarrimento sotto la responsabilità dell'interessato.</p>
+    <div class="sig"><div><div class="s">${g('r_luogoData')}</div>Luogo e data</div><div><div class="s">${firma}</div>Firma del richiedente</div></div>
+    <div class="sig"><div><div class="s"></div>Firma del Dirigente</div><div><div class="s"></div>Firma Coord. Area Amministrazione</div></div>
+    <p class="c">"Esente da bollo ai sensi dell'articolo 82 comma 5 del D. Lgs. 117/2017"</p>
+    <p><b><u>Dati per il pagamento:</u></b></p>
+    <div class="r">Bonifico su Conto Corrente intestato a: ${L(g('r_intestatario'))}</div>
+    <div class="r"><b>IBAN</b> ${L(g('r_iban'))}</div>
+    <p style="text-align:center"><button onclick="print()">Stampa / Salva PDF</button></p></div>
+    <script>setTimeout(function(){print()},400)<\/script></body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) return toast('Il browser ha bloccato la finestra: consenti i popup per questo sito', true);
+  w.document.open(); w.document.write(html); w.document.close();
 }
 
 /* ===================== MODALE ===================== */
