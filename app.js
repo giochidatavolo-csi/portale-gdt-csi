@@ -87,13 +87,14 @@ async function boot() {
   app().innerHTML = '<div class="loading">Accesso in corso…</div>';
   try { S.me = await api('me'); } catch (e) { if (S.token) loginView(e.message); return; }
   shell();
+  if (!tabs().length) { $('#main').innerHTML = '<div class="note">Non hai ancora accesso a nessuna scheda. Chiedi all\'amministratore di abilitarti.</div>'; return; }
   go(S.tab && tabs().some(t => t.k === S.tab) ? S.tab : tabs()[0].k);
 }
 
 /* ===================== STRUTTURA ===================== */
 const ORDINE_SCHEDE = ['anagrafica', 'bandi', 'corsi', 'fatture'];
 function tabs() {
-  const keys = Object.keys(S.me.entities).concat(['bandi']);
+  const keys = Object.keys(S.me.entities).concat(S.me.bandi === false ? [] : ['bandi']);
   keys.sort((a, b) => (ORDINE_SCHEDE.indexOf(a) + 1 || 99) - (ORDINE_SCHEDE.indexOf(b) + 1 || 99));
   const t = keys.map(k => ({ k: k, title: k === 'bandi' ? 'Bandi' : S.me.entities[k].title }));
   if (isAdmin()) t.push({ k: 'utenti', title: 'Utenti' });
@@ -123,7 +124,7 @@ async function renderEntity(k, reload) {
     try { S.data[k] = await api('list', { entity: k }); } catch (e) { m.innerHTML = `<div class="note err">${esc(e.message)}</div>`; return; }
   }
   if (S.tab !== k) return;
-  const canCreate = E.creano.indexOf(S.me.user.ruolo) >= 0;
+  const canCreate = E.livello !== 'lettura' && E.creano.indexOf(S.me.user.ruolo) >= 0;
   m.innerHTML = `<div class="toolbar"><div><h2>${esc(E.title)}</h2><div class="muted small">${esc(E.desc || '')}${scopeHint(E)}</div></div><div class="sp"></div>
     <input type="search" id="q" placeholder="Cerca…" value="${esc(S.q)}">
     ${isAdmin() ? `<select id="terr"><option value="">Tutti i territori</option>${territori().map(t => `<option ${t === S.terr ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
@@ -137,6 +138,7 @@ async function renderEntity(k, reload) {
 }
 function scopeHint(E) {
   const r = S.me.user.ruolo;
+  if (E.livello === 'lettura') return ' · sola lettura';
   if (r === 'admin') return ' · vedi tutti i territori';
   if (r === 'referente') return ' · vedi il territorio ' + S.me.user.territorio;
   return E.scope === 'own' ? ' · vedi solo i tuoi dati' : ' · vedi il territorio ' + S.me.user.territorio + ' (modifichi solo i tuoi)';
@@ -241,7 +243,7 @@ function exportCsv(k) {
   const val = (f, r) => f.type === 'persone' ? String(r[f.id]).split(',').filter(Boolean).map(personName).join(', ') : r[f.id];
   const lines = [head].concat(rows.map(r => E.fields.map(f => val(f, r)).concat([r.territorio, r.proprietario, r.aggiornato])))
     .map(l => l.map(c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(';'));
-  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = k + '-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -307,27 +309,48 @@ async function renderUsers(reload) {
   m.innerHTML = `<div class="toolbar"><div><h2>Utenti</h2><div class="muted small">Chi può accedere al portale, con quale ruolo e per quale territorio.</div></div><div class="sp"></div>
     <input type="search" id="q" placeholder="Cerca…" value="${esc(S.q)}"><button class="btn" onclick="renderUsers(true)">↻</button>
     <button class="btn primary" onclick="openUser()">+ Nuovo utente</button></div>
-    <div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Territorio</th><th>Attivo</th></tr></thead><tbody>
-    ${L.map(u => `<tr class="click" onclick="openUser('${esc(u.email)}')"><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${esc(RUOLI[u.ruolo])}</td><td>${esc(u.territorio)}</td><td>${u.attivo === 'No' ? '<span class="pill r">No</span>' : '<span class="pill g">Sì</span>'}</td></tr>`).join('') || '<tr><td class="empty" colspan="5">Nessun utente.</td></tr>'}
+    <div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Territorio</th><th>Schede</th><th>Attivo</th></tr></thead><tbody>
+    ${L.map(u => `<tr class="click" onclick="openUser('${esc(u.email)}')"><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${esc(RUOLI[u.ruolo])}</td><td>${esc(u.territorio)}</td><td class="small">${accessoSummary(u)}</td><td>${u.attivo === 'No' ? '<span class="pill r">No</span>' : '<span class="pill g">Sì</span>'}</td></tr>`).join('') || '<tr><td class="empty" colspan="6">Nessun utente.</td></tr>'}
     </tbody></table></div></div>`;
   $('#q').addEventListener('input', e => { S.q = e.target.value; clearTimeout(S._uq); S._uq = setTimeout(() => { renderUsers(); const i = $('#q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
 }
+const LIVELLI = { modifica: 'Modifica', lettura: 'Sola lettura', nascosta: 'Nascosta' };
+function accessoSummary(u) {
+  if (u.ruolo === 'admin') return '<span class="pill g">Tutte, in modifica</span>';
+  const acc = u.accesso || {};
+  return (S.me.schede || []).map(s => {
+    const l = acc[s.k] || 'modifica';
+    return `<span class="pill ${l === 'modifica' ? 'g' : l === 'lettura' ? 'y' : 'r'}" title="${esc(LIVELLI[l])}">${esc(s.title)}${l === 'lettura' ? ' (lettura)' : ''}</span>`;
+  }).filter((x, i) => ((u.accesso || {})[S.me.schede[i].k] || 'modifica') !== 'nascosta').join(' ') || '<span class="muted">Nessuna</span>';
+}
+function accessoHtml(u) {
+  const acc = u.accesso || {};
+  return `<div class="field full" id="accBox" ${u.ruolo === 'admin' ? 'style="display:none"' : ''}><label>Accesso alle schede</label>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Scheda</th>${Object.keys(LIVELLI).map(l => `<th>${LIVELLI[l]}</th>`).join('')}</tr></thead><tbody>
+    ${(S.me.schede || []).map(s => `<tr><td>${esc(s.title)}</td>${Object.keys(LIVELLI).map(l => `<td><input type="radio" name="acc_${s.k}" value="${l}" style="width:auto" ${(acc[s.k] || 'modifica') === l ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}
+    </tbody></table></div>
+    <div class="muted small">"Modifica" segue le regole del ruolo: il formatore modifica solo i propri dati, il referente quelli del suo territorio.</div></div>
+    <div class="field full" id="accAdmin" ${u.ruolo === 'admin' ? '' : 'style="display:none"'}><div class="note">L'amministratore vede e modifica tutte le schede.</div></div>`;
+}
 function openUser(email) {
-  const u = email ? S.users.find(x => x.email === email) : { ruolo: 'formatore', attivo: 'Sì' };
+  const u = email ? S.users.find(x => x.email === email) : { ruolo: 'formatore', attivo: 'Sì', accesso: {} };
   openModal(`<div class="head"><h2>${email ? 'Modifica utente' : 'Nuovo utente'}</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
     <form id="form" class="form" onsubmit="return false">
       <div class="field"><label>Email Google <span class="req">*</span></label><input name="email" type="email" value="${esc(u.email || '')}" ${email ? 'disabled' : ''}></div>
       <div class="field"><label>Nome</label><input name="nome" value="${esc(u.nome || '')}"></div>
-      <div class="field"><label>Ruolo <span class="req">*</span></label><select name="ruolo">${Object.keys(RUOLI).map(r => `<option value="${r}" ${r === u.ruolo ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
+      <div class="field"><label>Ruolo <span class="req">*</span></label><select name="ruolo" onchange="$('#accBox').style.display=this.value==='admin'?'none':'';$('#accAdmin').style.display=this.value==='admin'?'':'none'">${Object.keys(RUOLI).map(r => `<option value="${r}" ${r === u.ruolo ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
       <div class="field"><label>Territorio (obbligatorio per referenti e formatori)</label><input name="territorio" list="terrlist" value="${esc(u.territorio || '')}"><datalist id="terrlist">${territori().map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>
       <div class="field"><label>Attivo</label><select name="attivo">${['Sì', 'No'].map(o => `<option ${o === u.attivo ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
       <div class="field full"><label>Note</label><textarea name="note" rows="2">${esc(u.note || '')}</textarea></div>
+      ${accessoHtml(u)}
     </form>
     <div class="actions"><span class="sp"></span><button class="btn" onclick="closeModal()">Annulla</button><button class="btn primary" onclick="saveUser(this)">Salva</button></div>`);
 }
 async function saveUser(btn) {
   const f = $('#form').elements;
-  const user = { email: f.email.value.trim(), nome: f.nome.value.trim(), ruolo: f.ruolo.value, territorio: f.territorio.value.trim(), attivo: f.attivo.value, note: f.note.value.trim() };
+  const accesso = {};
+  (S.me.schede || []).forEach(s => { const r = $('#form').querySelector(`input[name="acc_${s.k}"]:checked`); if (r) accesso[s.k] = r.value; });
+  const user = { email: f.email.value.trim(), nome: f.nome.value.trim(), ruolo: f.ruolo.value, territorio: f.territorio.value.trim(), attivo: f.attivo.value, note: f.note.value.trim(), accesso: accesso };
   btn.disabled = true;
   try {
     S.users = await api('saveUser', { user: user });
