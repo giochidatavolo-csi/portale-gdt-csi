@@ -33,6 +33,10 @@ const PILL = {
   'Programmato': 'y', 'Iscrizioni aperte': 'g', 'In corso': 'g'
 };
 function eur(v) { const n = Number(String(v).replace(',', '.')); return isNaN(n) ? esc(v) : n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' }); }
+function personByEmail(e) {
+  const a = (S.data.anagrafica || []).find(r => r.proprietario === e || String(r.email).toLowerCase() === e);
+  return a ? (a.nome + ' ' + a.cognome).trim() : e;
+}
 function parseFiles(v) { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
 function kb(n) { n = Number(n) || 0; return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
 function displayVal(f, v, short) {
@@ -128,6 +132,7 @@ async function renderEntity(k, reload) {
     m.innerHTML = '<div class="loading">Caricamento…</div>';
     try { S.data[k] = await api('list', { entity: k }); } catch (e) { m.innerHTML = `<div class="note err">${esc(e.message)}</div>`; return; }
   }
+  if (k === 'fatture' && gestore()) await caricaAnagrafica();
   if (S.tab !== k) return;
   const canCreate = E.livello !== 'lettura' && E.creano.indexOf(S.me.user.ruolo) >= 0;
   m.innerHTML = `<div class="toolbar"><div><h2>${esc(E.title)}</h2><div class="muted small">${esc(E.desc || '')}${scopeHint(E)}</div></div><div class="sp"></div>
@@ -136,7 +141,7 @@ async function renderEntity(k, reload) {
     <button class="btn" title="Aggiorna" onclick="renderEntity('${k}',true)">↻</button>
     <button class="btn" onclick="exportCsv('${k}')">Esporta CSV</button>
     ${canCreate ? (k === 'fatture'
-      ? `<button class="btn primary" onclick="openForm('fatture',null,'Fattura')">+ Fattura / ricevuta</button><button class="btn primary" onclick="openRimborso(null)">+ Rimborso spese</button>`
+      ? `<button class="btn primary" onclick="openForm('fatture',null,'Fattura')">+ Fattura / ricevuta</button><button class="btn primary" onclick="openRimborso(null)">+ Rimborso spese</button>${S.me.archivio ? `<a class="btn" href="${esc(S.me.archivio)}" target="_blank" rel="noopener">Archivio su Drive</a>` : ''}`
       : `<button class="btn primary" onclick="openForm('${k}')">+ Nuovo</button>`) : ''}</div>
     <div class="panel" id="list"></div>`;
   $('#q').addEventListener('input', e => { S.q = e.target.value; renderList(k); });
@@ -168,9 +173,13 @@ function renderList(k) {
   const E = S.me.entities[k], rows = filtered(k);
   const cols = E.list.map(id => E.fields.find(f => f.id === id)).filter(Boolean);
   const showTerr = S.me.user.ruolo === 'admin';
-  $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map(f => `<th>${esc(f.label)}</th>`).join('')}${showTerr ? '<th>Territorio</th>' : ''}<th></th></tr></thead><tbody>
-    ${rows.map(r => `<tr class="click" onclick="openForm('${k}','${esc(r.id)}')">${cols.map(f => `<td>${displayVal(f, r[f.id], true)}</td>`).join('')}${showTerr ? `<td>${esc(r.territorio)}</td>` : ''}<td class="lock">${r._canWrite ? '' : 'sola lettura'}</td></tr>`).join('')
-    || `<tr><td class="empty" colspan="${cols.length + 2}">Nessun record${S.q ? ' per questa ricerca' : ''}.</td></tr>`}
+  const fileCols = E.fields.filter(f => f.type === 'file' && E.list.indexOf(f.id) < 0);
+  const showDoc = k === 'fatture' && fileCols.length, showChi = k === 'fatture' && gestore();
+  const docs = r => fileCols.map(f => parseFiles(r[f.id]).map(x => `<a href="#" title="${esc(x.name)}" onclick="event.stopPropagation();dl('${k}','${esc(r.id)}','${esc(x.id)}');return false">📎 ${esc(x.name.length > 22 ? x.name.slice(0, 20) + '…' : x.name)}</a>`).join('<br>')).filter(Boolean).join('<br>');
+  const chi = r => esc(r.r_nome || personByEmail(r.proprietario));
+  $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>${showChi ? '<th>Richiedente</th>' : ''}${cols.map(f => `<th>${esc(f.label)}</th>`).join('')}${showDoc ? '<th>Documenti</th>' : ''}${showTerr ? '<th>Territorio</th>' : ''}<th></th></tr></thead><tbody>
+    ${rows.map(r => `<tr class="click" onclick="openForm('${k}','${esc(r.id)}')">${showChi ? `<td>${chi(r)}</td>` : ''}${cols.map(f => `<td>${displayVal(f, r[f.id], true)}</td>`).join('')}${showDoc ? `<td class="docs">${docs(r)}</td>` : ''}${showTerr ? `<td>${esc(r.territorio)}</td>` : ''}<td class="lock">${r._canWrite ? '' : 'sola lettura'}</td></tr>`).join('')
+    || `<tr><td class="empty" colspan="${cols.length + 4}">Nessun record${S.q ? ' per questa ricerca' : ''}.</td></tr>`}
     </tbody></table></div><div class="count">${rows.length} record</div>`;
 }
 
@@ -275,7 +284,7 @@ async function saveRec(k, id, btn) {
     const list = S.data[k] || (S.data[k] = []), i = list.findIndex(x => x.id === saved.id);
     if (i >= 0) list[i] = saved; else list.unshift(saved);
     closeModal(); renderList(k); toast('Salvato');
-    if (k === 'anagrafica') api('me').then(me => { S.me.directory = me.directory; S.me.territori = me.territori; }).catch(() => {});
+    if (k === 'anagrafica') api('me').then(me => { S.me.directory = me.directory; S.me.territori = me.territori; S.me.profilo = me.profilo; }).catch(() => {});
   } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Salva'; }
 }
 async function removeRec(k, id, btn) {
@@ -336,27 +345,43 @@ function rimbCalc() {
   if (l && !l.dataset.manual) l.value = tot ? inLettere(tot) + ' euro' : '';
   return tot;
 }
-async function mieiDati() {
-  if (!S.me.entities.anagrafica) return {};
-  try {
-    if (!S.data.anagrafica) S.data.anagrafica = await api('list', { entity: 'anagrafica' });
-    const me = S.me.user.email;
-    return S.data.anagrafica.find(r => r.proprietario === me) || S.data.anagrafica.find(r => String(r.email).toLowerCase() === me) || {};
-  } catch (e) { return {}; }
+async function caricaAnagrafica() {
+  if (!S.me.entities.anagrafica) return [];
+  try { if (!S.data.anagrafica) S.data.anagrafica = await api('list', { entity: 'anagrafica' }); } catch (e) { return []; }
+  return S.data.anagrafica;
 }
+async function mieiDati() {
+  if (S.me.profilo) return S.me.profilo;
+  const me = S.me.user.email, list = await caricaAnagrafica();
+  return list.find(r => r.proprietario === me) || list.find(r => String(r.email).toLowerCase() === me) || null;
+}
+function datiRimborso(a) {
+  const nome = [a.nome, a.cognome].filter(Boolean).join(' ');
+  return { r_nome: nome, r_cf: a.codiceFiscale || '', r_qualifica: a.qualifica || '', r_tessera: a.tessera || '', r_email: a.email || '',
+    r_telefono: a.telefono || '', r_indirizzo: a.indirizzo || '', r_intestatario: nome, r_iban: a.iban || '' };
+}
+/** Admin e referenti: compila il modulo con i dati di un'altra persona dell'Anagrafica. */
+function compilaDa(id) {
+  const a = (S.data.anagrafica || []).find(r => r.id === id);
+  if (!a) return;
+  const d = datiRimborso(a), el = $('#form').elements;
+  Object.keys(d).forEach(k => { if (el[k]) el[k].value = d[k]; });
+  toast('Dati presi dall\'anagrafica di ' + d.r_nome);
+}
+function nuovaAnagrafica() { closeModal(); go('anagrafica'); setTimeout(() => openForm('anagrafica'), 300); }
 async function openRimborso(id) {
   const k = 'fatture', E = S.me.entities[k];
   const r = id ? (S.data[k] || []).find(x => x.id === id) : null;
   if (id && !r) return toast('Record non trovato', true);
   const ro = r ? !r._canWrite : false;
   let v = r ? Object.assign({}, r) : null;
+  let profilo = null, elenco = [];
   if (!v) {
-    const a = await mieiDati(), oggi = new Date().toISOString().slice(0, 10);
-    const nome = [a.nome, a.cognome].filter(Boolean).join(' ') || S.me.user.nome || '';
-    v = { tipo: 'Rimborso spese', data: oggi, r_nome: nome, r_cf: a.codiceFiscale || '', r_qualifica: a.qualifica || '', r_tessera: a.tessera || '',
-      r_email: a.email || S.me.user.email, r_telefono: a.telefono || '', r_indirizzo: a.indirizzo || '', r_intestatario: nome, r_iban: a.iban || '',
-      r_luogoData: '' };
+    profilo = await mieiDati();
+    v = Object.assign({ tipo: 'Rimborso spese', data: new Date().toISOString().slice(0, 10), r_email: S.me.user.email, r_luogoData: '' }, profilo ? datiRimborso(profilo) : {});
   }
+  if (!ro && gestore()) elenco = (await caricaAnagrafica()).slice().sort((x, y) => (x.cognome + x.nome).localeCompare(y.cognome + y.nome));
+  if (!v.r_dirigente) v.r_dirigente = (S.me.dirigenti || [])[0] || '';
   const F = id => E.fields.find(f => f.id === id);
   const dis = ro ? 'disabled' : '';
   const inp = (id, cls, type, ph) => `<input name="${id}" class="mi ${cls || ''}" type="${type || 'text'}" value="${esc(v[id] || '')}" placeholder="${esc(ph || '')}" ${dis}>`;
@@ -364,7 +389,10 @@ async function openRimborso(id) {
   const firma = parseFiles(v.r_firma)[0];
   const gest = E.fields.filter(f => f.gestione);
   openModal(`<div class="head"><h2>${r ? 'Rimborso spese' : 'Nuovo rimborso spese'}</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
-    ${ro ? '<div class="note">Puoi solo consultare questa richiesta.</div>' : '<div class="note">I tuoi dati sono precompilati dall\'Anagrafica: controllali. I totali si calcolano da soli.</div>'}
+    ${ro ? '<div class="note">Puoi solo consultare questa richiesta.</div>'
+      : r ? '' : profilo ? '<div class="note">I tuoi dati sono presi dall\'Anagrafica: controllali. I totali si calcolano da soli.</div>'
+      : `<div class="note warn">Non trovo la tua scheda in Anagrafica, quindi i dati non sono precompilati. ${S.me.entities.anagrafica && S.me.entities.anagrafica.livello === 'modifica' ? '<button class="btn small" onclick="nuovaAnagrafica()">Compila l\'Anagrafica</button>' : 'Chiedi all\'amministratore di inserirla.'}</div>`}
+    ${elenco.length ? `<div class="mr"><b>Compila con i dati di</b><select class="mi w2" onchange="compilaDa(this.value)"><option value="">— scegli dall'Anagrafica —</option>${elenco.map(a => `<option value="${esc(a.id)}">${esc((a.cognome + ' ' + a.nome).trim())}${a.territorio ? ' · ' + esc(a.territorio) : ''}</option>`).join('')}</select></div>` : ''}
     <form id="form" class="mod" onsubmit="return false">
       <input type="hidden" name="tipo" value="Rimborso spese"><input type="hidden" name="data" value="${esc(v.data || '')}"><input type="hidden" name="importo" value="${esc(v.importo || '')}">
       <h3 class="mt">MODULO RICHIESTA RIMBORSO SPESE</h3>
@@ -372,7 +400,7 @@ async function openRimborso(id) {
       <div class="mr"><b>Qualifica</b>${inp('r_qualifica', 'w2')}<b>N° Tessera</b>${inp('r_tessera')}</div>
       <div class="mr"><b>Email</b>${inp('r_email', 'w2', 'email')}<b>Telefono</b>${inp('r_telefono', '', 'tel')}</div>
       <div class="mr"><b>Indirizzo di residenza</b>${inp('r_indirizzo', 'w3', 'text', 'via, CAP, città e prov.')}</div>
-      <div class="mr"><span>Incaricato e autorizzato dal Dirigente</span>${inp('r_dirigente', 'w2', 'text', 'nome dirigente')}<b>DICHIARA</b><span>di aver partecipato all'iniziativa</span></div>
+      <div class="mr"><span>Incaricato e autorizzato dal Dirigente</span><select name="r_dirigente" class="mi w2" ${dis}>${(S.me.dirigenti || []).concat(v.r_dirigente && (S.me.dirigenti || []).indexOf(v.r_dirigente) < 0 ? [v.r_dirigente] : []).map(d => `<option ${d === v.r_dirigente ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select><b>DICHIARA</b><span>di aver partecipato all'iniziativa</span></div>
       <table class="mt-tab"><tr><th>DATA</th><th>DESTINAZIONE</th><th>INIZIATIVA</th></tr>
         <tr><td>${inp('r_dataIniziativa', '', 'date')}</td><td>${inp('r_destinazione')}</td><td><input name="attivita" class="mi" value="${esc(v.attivita || '')}" ${dis}></td></tr></table>
       <p><b>CHIEDE</b><br>al Centro Sportivo Italiano APS – Via della Conciliazione, 1 - 00193 Roma – C.F: 80059280588 il rimborso delle seguenti spese:</p>
