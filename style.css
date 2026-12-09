@@ -151,3 +151,9 @@ td.app { white-space: nowrap; }
 .otp .hidden { display: none; }
 #otpPasso2 { display: grid; gap: 8px; }
 #otpPasso2.hidden { display: none; }
+
+/* corsi collegati agli operatori */
+.pill.small { font-size: 11px; padding: 2px 7px; }
+.people.corsi label { font-size: 13px; }
+#partecipanti { margin-top: 14px; }
+table.tbl.small td, table.tbl.small th { font-size: 13px; padding: 6px 8px; }
