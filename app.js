@@ -244,6 +244,14 @@ async function boot() {
   shell();
   if (!tabs().length) { $('#main').innerHTML = '<div class="note">Non hai ancora accesso a nessuna scheda. Chiedi all\'amministratore di abilitarti.</div>'; return; }
   go(S.tab && tabs().some(t => t.k === S.tab) ? S.tab : tabs()[0].k);
+  // carica in sottofondo le altre schede, così quando le apri sono già pronte
+  setTimeout(() => Object.keys(S.me.entities).forEach(k => { if (k !== S.tab) precarica(k).catch(() => {}); }), 300);
+}
+const PRE = {};
+function precarica(k) {
+  if (S.data[k]) return Promise.resolve(S.data[k]);
+  if (!PRE[k]) PRE[k] = api('list', { entity: k }).then(d => { S.data[k] = d; return d; }).finally(() => { delete PRE[k]; });
+  return PRE[k];
 }
 
 /* ===================== STRUTTURA ===================== */
@@ -276,7 +284,8 @@ async function renderEntity(k, reload) {
   const E = S.me.entities[k], m = $('#main');
   if (!S.data[k] || reload) {
     m.innerHTML = '<div class="loading">Caricamento…</div>';
-    try { S.data[k] = await api('list', { entity: k }); } catch (e) { m.innerHTML = `<div class="note err">${esc(e.message)}</div>`; return; }
+    if (reload) S.data[k] = null;
+    try { await precarica(k); } catch (e) { m.innerHTML = `<div class="note err">${esc(e.message)}</div>`; return; }
   }
   if (k === 'fatture' && gestore()) await caricaAnagrafica();
   if (S.tab !== k) return;
