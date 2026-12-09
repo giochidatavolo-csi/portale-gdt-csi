@@ -75,7 +75,7 @@ function openComunicazione() {
   openModal(`<div class="head"><h2>Nuova comunicazione</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
     <div class="note">Scegli chi deve ricevere la comunicazione: il portale prepara l'elenco in <b>Excel</b>. Puoi scaricarlo oppure inviarlo, insieme al testo, all'indirizzo che spedirà la comunicazione. Il portale non scrive mai direttamente alle persone dell'elenco.</div>
     <form id="com" class="form" onsubmit="return false" onchange="comConta()">
-      <div class="field full"><label>Operatori</label><div class="chks">${chk('liv', 'L1', 'L1', true)}${chk('liv', 'L2', 'L2', true)}<span class="sep">|</span>${chk('st', 'Attivo', 'Attivi', true)}${chk('st', 'Inattivo', 'Inattivi', false)}</div>
+      <div class="field full"><label>Operatori</label><div class="chks">${chk('liv', 'L0', 'L0', false)}${chk('liv', 'L1', 'L1', true)}${chk('liv', 'L2', 'L2', true)}<span class="sep">|</span>${chk('st', 'Attivo', 'Attivi', true)}${chk('st', 'Inattivo', 'Inattivi', false)}</div>
         <div class="muted small">Togli tutte le spunte di livello per non includere operatori (es. "solo i formatori").</div></div>
       <div class="field full"><label>Utenti del portale</label><div class="chks">${COM_RUOLI.map(r => chk('ruoli', r[0], r[1], false)).join('')}</div></div>
       ${terr.length ? `<div class="field full"><label>Territori <span class="muted small">(chi non ha territorio, es. i dirigenti nazionali, è sempre incluso)</span></label><div class="chks">${chk('tutti', '1', 'Tutti', true)}<span class="sep">|</span>${terr.map(t => chk('terr', t, t, true)).join('')}</div></div>` : ''}
@@ -771,7 +771,7 @@ function openUser(email) {
       <div class="field"><label>Nome</label><input name="nome" value="${esc(u.nome || '')}"></div>
       <div class="field full"><label>Ruoli <span class="req">*</span> <span class="muted small">(anche più di uno: valgono i permessi del più ampio)</span></label><div class="chks" onchange="ruoliCambiati()">${Object.keys(RUOLI).map(r => `<label class="chk"><input type="checkbox" name="ruoli" value="${r}" ${ruoliDi(u).indexOf(r) >= 0 ? 'checked' : ''}> ${RUOLI[r]}</label>`).join('')}</div></div>
       ${u.riserva ? '<div class="field full"><div class="note">Questo amministratore entra grazie alla proprietà script PORTALE_ADMIN e non è ancora nel foglio Utenti. Salvando, viene aggiunto al foglio.</div></div>' : ''}
-      <div class="field"><label>Territorio (obbligatorio per referenti e formatori)</label><input name="territorio" list="terrlist" value="${esc(u.territorio || '')}"><datalist id="terrlist">${territori().map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>
+      <div class="field"><label>Territorio (obbligatorio per referenti e formatori)</label><div class="muted small">Città, regione o macroarea (es. Genova, Liguria, Nord-ovest). Più di uno separati da virgola. La regione include tutte le sue città.</div><input name="territorio" list="terrlist" value="${esc(u.territorio || '')}"><datalist id="terrlist">${territori().map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>
       <div class="field"><label>Attivo</label><select name="attivo">${['Sì', 'No'].map(o => `<option ${o === u.attivo ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
       <div class="field full"><label>Note</label><textarea name="note" rows="2">${esc(u.note || '')}</textarea></div>
       ${accessoHtml(u)}
