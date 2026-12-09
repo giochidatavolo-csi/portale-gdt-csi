@@ -142,3 +142,12 @@ td.app { white-space: nowrap; }
 .dest-item { background: var(--blu2); border-radius: 20px; padding: 5px 8px 5px 14px; font-size: 14px; }
 .dest-item .icon { margin-left: 4px; }
 .dest-add { display: flex; gap: 8px; max-width: 480px; }
+
+/* accesso con codice via email */
+.login .small { margin: 14px 0 8px; }
+.oppure { display: flex; align-items: center; gap: 10px; margin: 18px 0 4px; color: #999; font-size: 13px; }
+.oppure::before, .oppure::after { content: ''; flex: 1; border-top: 1px solid #e2e5ea; }
+.otp { display: grid; gap: 8px; }
+.otp .hidden { display: none; }
+#otpPasso2 { display: grid; gap: 8px; }
+#otpPasso2.hidden { display: none; }

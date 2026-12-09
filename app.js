@@ -22,11 +22,13 @@ function decodeJwt(t) {
   catch (e) { return null; }
 }
 const isAdmin = () => S.me && S.me.user.ruolo === 'admin';
-const NAZIONALI = ['dirigente', 'direttore tecnico'];
+const NAZIONALI = ['referente nazionale', 'dirigente', 'direttore tecnico'];
 const nazionale = () => S.me && (isAdmin() || NAZIONALI.indexOf(S.me.user.ruolo) >= 0);   // vede tutti i territori
 const gestore = () => S.me && (nazionale() || S.me.user.ruolo === 'referente');
-const RUOLI = { admin: 'Amministratore', dirigente: 'Dirigente', 'direttore tecnico': 'Direttore tecnico', referente: 'Referente territoriale', formatore: 'Formatore' };
-function ruoloLabel(u) { return RUOLI[u.ruolo] + (u.territorio ? ' – ' + u.territorio : ''); }
+const RUOLI = { admin: 'Amministratore', 'referente nazionale': 'Referente nazionale', dirigente: 'Dirigente', 'direttore tecnico': 'Direttore tecnico', referente: 'Referente territoriale', formatore: 'Formatore' };
+const ruoliDi = u => (u.ruoli && u.ruoli.length ? u.ruoli : [u.ruolo]);
+const ruoliLabel = u => ruoliDi(u).map(r => RUOLI[r] || r).join(', ');
+function ruoloLabel(u) { return ruoliLabel(u) + (u.territorio ? ' – ' + u.territorio : ''); }
 function personName(id) { const p = (S.me.directory || []).find(x => x.id === id); return p ? p.nome : id; }
 
 const PILL = {
@@ -65,7 +67,7 @@ async function approva(id, esito, btn) {
   } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
 }
 /* ===================== COMUNICAZIONI ===================== */
-const COM_RUOLI = [['formatore', 'Formatori'], ['referente', 'Referenti territoriali'], ['dirigente', 'Dirigenti'], ['direttore tecnico', 'Direttori tecnici'], ['admin', 'Amministratori']];
+const COM_RUOLI = [['formatore', 'Formatori'], ['referente', 'Referenti territoriali'], ['referente nazionale', 'Referenti nazionali'], ['dirigente', 'Dirigenti'], ['direttore tecnico', 'Direttori tecnici'], ['admin', 'Amministratori']];
 function openComunicazione() {
   const terr = [...new Set((S.data.operatori || []).map(r => r.territorio).concat(S.me.territori || []).filter(Boolean))].sort();
   const chk = (name, val, label, on) => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(val)}" ${on ? 'checked' : ''}> ${esc(label)}</label>`;
@@ -178,17 +180,58 @@ async function api(action, payload) {
 function whenGis(fn) { if (window.google && google.accounts && google.accounts.id) fn(); else setTimeout(() => whenGis(fn), 100); }
 function loginView(msg) {
   app().innerHTML = `<div class="login"><div class="card"><h1>${esc(C.TITOLO)}</h1>
-    <p class="muted">Area riservata a formatori, referenti territoriali e amministrazione.<br>Accedi con l'account Google abilitato.</p>
-    ${msg ? `<div class="note err">${esc(msg)}</div>` : ''}<div id="gbtn"></div></div></div>`;
+    <p class="muted">Area riservata a formatori, referenti territoriali e amministrazione.</p>
+    ${msg ? `<div class="note err">${esc(msg)}</div>` : ''}
+    <p class="small"><b>Hai un account Google (Gmail o email collegata a Google)?</b></p><div id="gbtn"></div>
+    <div class="oppure"><span>oppure</span></div>
+    <p class="small"><b>Email di altri servizi (Libero, Hotmail, Yahoo…)</b>: ricevi un codice di accesso.</p>
+    <form id="otp" class="otp" onsubmit="return false">
+      <input type="email" name="email" placeholder="la-tua-email@libero.it" autocomplete="email" value="${esc(localStorage.getItem('pe') || '')}">
+      <button class="btn primary" id="otpBtn" onclick="codiceRichiedi(this)">Inviami il codice</button>
+      <div id="otpPasso2" class="hidden">
+        <p class="small muted" id="otpInfo"></p>
+        <input name="codice" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Codice di 6 cifre">
+        <button class="btn primary" onclick="codiceVerifica(this)">Entra</button>
+      </div>
+    </form></div></div>`;
   whenGis(() => {
     google.accounts.id.initialize({ client_id: C.GOOGLE_CLIENT_ID, callback: onCredential, auto_select: !msg, cancel_on_tap_outside: false });
     google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'it' });
     if (!msg) google.accounts.id.prompt();
   });
 }
+async function apiAperta(action, payload) {
+  let res;
+  try { res = await fetch(C.API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ action: action }, payload)) }); }
+  catch (e) { throw new Error('Impossibile contattare il server. Controlla la connessione.'); }
+  const j = await res.json();
+  if (!j.ok) throw new Error(String(j.error || 'Errore').replace(/^(AUTH|NOAUTH): /, ''));
+  return j.data;
+}
+async function codiceRichiedi(btn) {
+  const f = $('#otp'), email = f.elements.email.value.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Scrivi la tua email', true);
+  btn.disabled = true; btn.textContent = 'Invio…';
+  try {
+    const r = await apiAperta('codiceRichiedi', { email: email });
+    localStorage.setItem('pe', email);
+    $('#otpInfo').textContent = `Se ${email} è abilitata al portale, ti abbiamo inviato un codice (vale ${r.minuti} minuti). Controlla anche lo spam.`;
+    $('#otpPasso2').classList.remove('hidden'); f.elements.codice.focus();
+    btn.textContent = 'Rimanda il codice';
+  } catch (e) { toast(e.message, true); btn.textContent = 'Inviami il codice'; }
+  btn.disabled = false;
+}
+async function codiceVerifica(btn) {
+  const f = $('#otp');
+  btn.disabled = true;
+  try {
+    const r = await apiAperta('codiceVerifica', { email: f.elements.email.value.trim().toLowerCase(), codice: f.elements.codice.value });
+    S.token = r.sessione; localStorage.setItem('ps', r.sessione); boot();
+  } catch (e) { toast(e.message, true); btn.disabled = false; }
+}
 function onCredential(r) { S.token = r.credential; sessionStorage.setItem('pt', S.token); boot(); }
 function logout(msg) {
-  sessionStorage.removeItem('pt');
+  sessionStorage.removeItem('pt'); localStorage.removeItem('ps');
   Object.assign(S, { token: null, me: null, data: {}, bandi: null, users: null });
   closeModal();
   if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
@@ -661,12 +704,12 @@ async function renderUsers(reload) {
   }
   if (S.tab !== 'utenti') return;
   const q = S.q.trim().toLowerCase();
-  const L = S.users.filter(u => !q || [u.email, u.nome, u.territorio, u.ruolo].join(' ').toLowerCase().indexOf(q) >= 0);
+  const L = S.users.filter(u => !q || [u.email, u.nome, u.territorio, ruoliLabel(u)].join(' ').toLowerCase().indexOf(q) >= 0);
   m.innerHTML = `<div class="toolbar"><div><h2>Utenti</h2><div class="muted small">Chi può accedere al portale, con quale ruolo e per quale territorio.</div></div><div class="sp"></div>
     <input type="search" id="q" placeholder="Cerca…" value="${esc(S.q)}"><button class="btn" onclick="renderUsers(true)">↻</button>
     <button class="btn primary" onclick="openUser()">+ Nuovo utente</button></div>
     <div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Territorio</th><th>Schede</th><th>Attivo</th></tr></thead><tbody>
-    ${L.map(u => `<tr class="click" onclick="openUser('${esc(u.email)}')"><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${esc(RUOLI[u.ruolo])}</td><td>${esc(u.territorio)}</td><td class="small">${accessoSummary(u)}</td><td>${u.attivo === 'No' ? '<span class="pill r">No</span>' : '<span class="pill g">Sì</span>'}</td></tr>`).join('') || '<tr><td class="empty" colspan="6">Nessun utente.</td></tr>'}
+    ${L.map(u => `<tr class="click" onclick="openUser('${esc(u.email)}')"><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${esc(ruoliLabel(u))}${u.riserva ? ' <span class="pill y" title="Entra grazie alla proprietà script PORTALE_ADMIN, non è nel foglio Utenti">di riserva</span>' : ''}</td><td>${esc(u.territorio)}</td><td class="small">${accessoSummary(u)}</td><td>${u.attivo === 'No' ? '<span class="pill r">No</span>' : '<span class="pill g">Sì</span>'}</td></tr>`).join('') || '<tr><td class="empty" colspan="6">Nessun utente.</td></tr>'}
     </tbody></table></div></div>
     <div class="toolbar" style="margin-top:22px"><div><h2>Destinatari comunicazioni</h2><div class="muted small">Gli indirizzi a cui si possono inviare le comunicazioni con l'elenco Excel (menu "Invia a" nella scheda Operatori).</div></div></div>
     <div class="panel"><div id="destList" class="dest"><span class="muted">Caricamento…</span></div>
@@ -706,6 +749,10 @@ function accessoSummary(u) {
     return `<span class="pill ${l === 'modifica' ? 'g' : l === 'lettura' ? 'y' : 'r'}" title="${esc(LIVELLI[l])}">${esc(s.title)}${l === 'lettura' ? ' (lettura)' : ''}</span>`;
   }).filter((x, i) => ((u.accesso || {})[S.me.schede[i].k] || S.me.schede[i].predefinito || 'modifica') !== 'nascosta').join(' ') + (u.comunicazioni === 'Sì' ? ' <span class="pill b">✉ Comunicazioni</span>' : '') || '<span class="muted">Nessuna</span>';
 }
+function ruoliCambiati() {
+  const admin = !!$('#form input[name="ruoli"][value="admin"]:checked');
+  $('#accBox').style.display = admin ? 'none' : ''; $('#accAdmin').style.display = admin ? '' : 'none';
+}
 function accessoHtml(u) {
   const acc = u.accesso || {};
   return `<div class="field full" id="accBox" ${u.ruolo === 'admin' ? 'style="display:none"' : ''}><label>Accesso alle schede</label>
@@ -713,7 +760,7 @@ function accessoHtml(u) {
     ${(S.me.schede || []).map(s => `<tr><td>${esc(s.title)}</td>${Object.keys(LIVELLI).map(l => `<td><input type="radio" name="acc_${s.k}" value="${l}" style="width:auto" ${(acc[s.k] || s.predefinito || 'modifica') === l ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}
     </tbody></table></div>
     <div class="field" style="margin-top:10px"><label class="chk"><input type="checkbox" name="comunicazioni" ${u.comunicazioni === 'Sì' ? 'checked' : ''}> Può preparare e inviare comunicazioni (serve la scheda Operatori visibile)</label></div>
-    <div class="muted small">La scheda Operatori parte nascosta: abilitala solo a chi deve vederla. Il referente vede solo gli operatori del suo territorio. "Modifica" segue le regole del ruolo: il formatore modifica solo i propri dati, il referente quelli del suo territorio, dirigente e direttore tecnico quelli di tutti i territori. L'anagrafica di ciascuno resta visibile solo a lui e all'amministratore.</div></div>
+    <div class="muted small">La scheda Operatori parte nascosta: abilitala solo a chi deve vederla. Il referente vede solo gli operatori del suo territorio. "Modifica" segue le regole del ruolo: il formatore modifica solo i propri dati, il referente quelli del suo territorio, referente nazionale, dirigente e direttore tecnico quelli di tutti i territori. L'anagrafica di ciascuno resta visibile solo a lui e all'amministratore.</div></div>
     <div class="field full" id="accAdmin" ${u.ruolo === 'admin' ? '' : 'style="display:none"'}><div class="note">L'amministratore vede e modifica tutte le schede.</div></div>`;
 }
 function openUser(email) {
@@ -722,7 +769,8 @@ function openUser(email) {
     <form id="form" class="form" onsubmit="return false">
       <div class="field"><label>Email Google <span class="req">*</span></label><input name="email" type="email" value="${esc(u.email || '')}" ${email ? 'disabled' : ''}></div>
       <div class="field"><label>Nome</label><input name="nome" value="${esc(u.nome || '')}"></div>
-      <div class="field"><label>Ruolo <span class="req">*</span></label><select name="ruolo" onchange="$('#accBox').style.display=this.value==='admin'?'none':'';$('#accAdmin').style.display=this.value==='admin'?'':'none'">${Object.keys(RUOLI).map(r => `<option value="${r}" ${r === u.ruolo ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
+      <div class="field full"><label>Ruoli <span class="req">*</span> <span class="muted small">(anche più di uno: valgono i permessi del più ampio)</span></label><div class="chks" onchange="ruoliCambiati()">${Object.keys(RUOLI).map(r => `<label class="chk"><input type="checkbox" name="ruoli" value="${r}" ${ruoliDi(u).indexOf(r) >= 0 ? 'checked' : ''}> ${RUOLI[r]}</label>`).join('')}</div></div>
+      ${u.riserva ? '<div class="field full"><div class="note">Questo amministratore entra grazie alla proprietà script PORTALE_ADMIN e non è ancora nel foglio Utenti. Salvando, viene aggiunto al foglio.</div></div>' : ''}
       <div class="field"><label>Territorio (obbligatorio per referenti e formatori)</label><input name="territorio" list="terrlist" value="${esc(u.territorio || '')}"><datalist id="terrlist">${territori().map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>
       <div class="field"><label>Attivo</label><select name="attivo">${['Sì', 'No'].map(o => `<option ${o === u.attivo ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
       <div class="field full"><label>Note</label><textarea name="note" rows="2">${esc(u.note || '')}</textarea></div>
@@ -734,7 +782,9 @@ async function saveUser(btn) {
   const f = $('#form').elements;
   const accesso = {};
   (S.me.schede || []).forEach(s => { const r = $('#form').querySelector(`input[name="acc_${s.k}"]:checked`); if (r) accesso[s.k] = r.value; });
-  const user = { email: f.email.value.trim(), nome: f.nome.value.trim(), ruolo: f.ruolo.value, territorio: f.territorio.value.trim(), attivo: f.attivo.value, note: f.note.value.trim(), accesso: accesso, comunicazioni: f.comunicazioni && f.comunicazioni.checked ? 'Sì' : 'No' };
+  const ruoli = [...$('#form').querySelectorAll('input[name="ruoli"]:checked')].map(i => i.value);
+  if (!ruoli.length) return toast('Scegli almeno un ruolo', true);
+  const user = { email: f.email.value.trim(), nome: f.nome.value.trim(), ruoli: ruoli, territorio: f.territorio.value.trim(), attivo: f.attivo.value, note: f.note.value.trim(), accesso: accesso, comunicazioni: f.comunicazioni && f.comunicazioni.checked ? 'Sì' : 'No' };
   btn.disabled = true;
   try {
     S.users = await api('saveUser', { user: user });
@@ -749,6 +799,8 @@ async function saveUser(btn) {
     app().innerHTML = '<div class="login"><div class="card"><h1>Configurazione mancante</h1><p class="muted">Compila API_URL e GOOGLE_CLIENT_ID nel file config.js (vedi README).</p></div></div>';
     return;
   }
+  const ps = localStorage.getItem('ps');
+  if (ps) { S.token = ps; boot(); return; }                 // accesso con codice via email
   const t = sessionStorage.getItem('pt'), p = t && decodeJwt(t);
   if (p && p.exp * 1000 > Date.now() + 60000) { S.token = t; boot(); } else loginView();
 })();
