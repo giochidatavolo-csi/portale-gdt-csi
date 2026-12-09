@@ -58,6 +58,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .pill.r { background: var(--rbg); color: var(--r); } .pill.b { background: var(--blu2); color: var(--blu); }
 .lock { font-size: 12px; color: var(--muted); }
 .note { border-radius: 9px; padding: 10px 14px; margin: 10px 0; background: var(--blu2); font-size: 14px; }
+input.mi.locked { background: #f1f3f6; color: #333; cursor: not-allowed; }
 .note.warn { background: #fff4d6; color: #6b4e00; }
 .note.warn .btn { margin-left: 8px; }
 td.docs { font-size: 13px; white-space: nowrap; }
@@ -119,3 +120,25 @@ img.firma { max-height: 70px; max-width: 260px; border: 1px dashed var(--bord); 
   main { padding: 12px; }
   .toolbar input[type=search] { width: 100%; }
 }
+
+/* approvazione rimborsi */
+.btn.ok { background: #1f7a3f; border-color: #1f7a3f; color: #fff; }
+td.app { white-space: nowrap; }
+.ok-mark { color: #1f7a3f; font-weight: 600; }
+.no-mark { color: #b3261e; font-weight: 600; }
+.appbox { border-radius: 9px; padding: 10px 14px; background: #fff4d6; color: #6b4e00; font-weight: 600; }
+.appbox.si { background: #e3f4e8; color: #1f5c33; }
+.appbox.no { background: #fde7e5; color: #7a2219; }
+.appbox .small { font-weight: 400; margin-top: 4px; }
+
+/* comunicazioni */
+.chks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.chk { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; cursor: pointer; }
+.chk input { width: auto; }
+.chks .sep { color: #bbb; }
+
+/* destinatari comunicazioni */
+.dest { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.dest-item { background: var(--blu2); border-radius: 20px; padding: 5px 8px 5px 14px; font-size: 14px; }
+.dest-item .icon { margin-left: 4px; }
+.dest-add { display: flex; gap: 8px; max-width: 480px; }

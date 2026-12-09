@@ -22,17 +22,120 @@ function decodeJwt(t) {
   catch (e) { return null; }
 }
 const isAdmin = () => S.me && S.me.user.ruolo === 'admin';
-const gestore = () => S.me && (S.me.user.ruolo === 'admin' || S.me.user.ruolo === 'referente');
-const RUOLI = { admin: 'Amministratore', referente: 'Referente territoriale', formatore: 'Formatore' };
+const NAZIONALI = ['dirigente', 'direttore tecnico'];
+const nazionale = () => S.me && (isAdmin() || NAZIONALI.indexOf(S.me.user.ruolo) >= 0);   // vede tutti i territori
+const gestore = () => S.me && (nazionale() || S.me.user.ruolo === 'referente');
+const RUOLI = { admin: 'Amministratore', dirigente: 'Dirigente', 'direttore tecnico': 'Direttore tecnico', referente: 'Referente territoriale', formatore: 'Formatore' };
 function ruoloLabel(u) { return RUOLI[u.ruolo] + (u.territorio ? ' – ' + u.territorio : ''); }
 function personName(id) { const p = (S.me.directory || []).find(x => x.id === id); return p ? p.nome : id; }
 
 const PILL = {
   'Inviata': 'y', 'Approvata': 'b', 'Pagata': 'g', 'Respinta': 'r',
   'Confermato': 'g', 'Concluso': 'b', 'Annullato': 'r', 'In preparazione': 'y',
+  'Attivo': 'g', 'Inattivo': 'r',
   'Programmato': 'y', 'Iscrizioni aperte': 'g', 'In corso': 'g'
 };
 function eur(v) { const n = Number(String(v).replace(',', '.')); return isNaN(n) ? esc(v) : n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' }); }
+/* ===================== APPROVAZIONE RIMBORSI ===================== */
+function cellaApprovazione(r) {
+  if (TIPI_RIMB.indexOf(r.tipo) < 0) return '';
+  const id = esc(r.id);
+  if (S.me.approvatore && (r.stato === 'Inviata' || !r.stato))
+    return `<button class="btn small ok" onclick="event.stopPropagation();approva('${id}','Approvata',this)">✓ Approva</button> <button class="btn small danger" onclick="event.stopPropagation();approva('${id}','Respinta',this)">✕</button>`;
+  if (S.me.approvatore && r.stato === 'Approvata')
+    return `<span class="ok-mark">✓</span> <button class="btn small" onclick="event.stopPropagation();approva('${id}','Pagata',this)">Segna pagato</button>`;
+  return { Approvata: '<span class="ok-mark">✓ approvato</span>', Pagata: '<span class="ok-mark">✓ pagato</span>', Respinta: '<span class="no-mark">✕ respinto</span>' }[r.stato] || '<span class="muted small">in attesa</span>';
+}
+async function approva(id, esito, btn) {
+  const r = (S.data.fatture || []).find(x => x.id === id);
+  if (!r) return;
+  let nota = '';
+  if (esito === 'Respinta') {
+    nota = prompt('Motivo del rifiuto (lo riceve ' + (r.r_nome || r.proprietario) + ' per email):', '');
+    if (nota === null) return;
+    if (!nota.trim()) return toast('Scrivi il motivo del rifiuto', true);
+  } else if (!confirm((esito === 'Approvata' ? 'Approvi' : esito === 'Pagata' ? 'Confermi il pagamento del' : 'Rimetti in attesa il') + ' rimborso di ' + (r.r_nome || r.proprietario) + ' per ' + eur(r.importo) + '?')) return;
+  if (btn) btn.disabled = true;
+  try {
+    const saved = await api('approva', { id: id, esito: esito, nota: nota });
+    const list = S.data.fatture, i = list.findIndex(x => x.id === id);
+    if (i >= 0) list[i] = saved;
+    if ($('#modal') && !$('#modal').classList.contains('hidden')) closeModal();
+    renderList('fatture'); toast('Rimborso ' + esito.toLowerCase());
+  } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
+}
+/* ===================== COMUNICAZIONI ===================== */
+const COM_RUOLI = [['formatore', 'Formatori'], ['referente', 'Referenti territoriali'], ['dirigente', 'Dirigenti'], ['direttore tecnico', 'Direttori tecnici'], ['admin', 'Amministratori']];
+function openComunicazione() {
+  const terr = [...new Set((S.data.operatori || []).map(r => r.territorio).concat(S.me.territori || []).filter(Boolean))].sort();
+  const chk = (name, val, label, on) => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(val)}" ${on ? 'checked' : ''}> ${esc(label)}</label>`;
+  const dest = S.me.comunicazione.destinatari || [];
+  openModal(`<div class="head"><h2>Nuova comunicazione</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
+    <div class="note">Scegli chi deve ricevere la comunicazione: il portale prepara l'elenco in <b>Excel</b>. Puoi scaricarlo oppure inviarlo, insieme al testo, all'indirizzo che spedirà la comunicazione. Il portale non scrive mai direttamente alle persone dell'elenco.</div>
+    <form id="com" class="form" onsubmit="return false" onchange="comConta()">
+      <div class="field full"><label>Operatori</label><div class="chks">${chk('liv', 'L1', 'L1', true)}${chk('liv', 'L2', 'L2', true)}<span class="sep">|</span>${chk('st', 'Attivo', 'Attivi', true)}${chk('st', 'Inattivo', 'Inattivi', false)}</div>
+        <div class="muted small">Togli tutte le spunte di livello per non includere operatori (es. "solo i formatori").</div></div>
+      <div class="field full"><label>Utenti del portale</label><div class="chks">${COM_RUOLI.map(r => chk('ruoli', r[0], r[1], false)).join('')}</div></div>
+      ${terr.length ? `<div class="field full"><label>Territori <span class="muted small">(chi non ha territorio, es. i dirigenti nazionali, è sempre incluso)</span></label><div class="chks">${chk('tutti', '1', 'Tutti', true)}<span class="sep">|</span>${terr.map(t => chk('terr', t, t, true)).join('')}</div></div>` : ''}
+      <div class="field full"><div id="comConta" class="appbox">Calcolo…</div></div>
+      <div class="field full"><label>Oggetto</label><input name="oggetto"></div>
+      <div class="field full"><label>Testo della comunicazione</label><textarea name="testo" rows="9"></textarea></div>
+      <div class="field full"><label>Allegati da inoltrare con la comunicazione (facoltativi, max 5)</label><input type="file" name="allegati" multiple></div>
+      <div class="field"><label>Invia a</label><select name="a">${dest.map(d => `<option>${esc(d)}</option>`).join('')}</select></div>
+    </form>
+    <div class="actions"><span class="sp"></span><button class="btn" onclick="closeModal()">Annulla</button>
+      <button class="btn" onclick="comScarica(this)">⬇ Scarica Excel</button><button class="btn primary" onclick="comInvia(this)">✉ Invia</button></div>`);
+  $('#modal .box').classList.add('wide');
+  const f = $('#com');
+  if (f.elements.tutti) {
+    f.elements.tutti.addEventListener('change', e => f.querySelectorAll('input[name="terr"]').forEach(i => i.checked = e.target.checked));
+    f.querySelectorAll('input[name="terr"]').forEach(i => i.addEventListener('change', () => { f.elements.tutti.checked = [...f.querySelectorAll('input[name="terr"]')].every(x => x.checked); }));
+  }
+  comConta();
+}
+function comParametri() {
+  const f = $('#com'), vals = n => [...f.querySelectorAll(`input[name="${n}"]:checked`)].map(i => i.value);
+  const tutti = !f.elements.tutti || f.elements.tutti.checked;
+  return { filtro: { livelli: vals('liv'), stati: vals('st'), territori: tutti ? null : vals('terr') }, ruoli: vals('ruoli') };
+}
+let comTimer = null;
+function comConta() {
+  clearTimeout(comTimer);
+  comTimer = setTimeout(async () => {
+    const box = $('#comConta'); if (!box) return;
+    try {
+      const r = await api('comunicazione', Object.assign(comParametri(), { modo: 'conta' }));
+      if (!$('#comConta')) return;
+      box.className = 'appbox ' + (r.persone ? 'si' : 'no');
+      box.innerHTML = `${r.persone} persone selezionate <span class="small">(${r.conEmail} con email${r.senzaEmail ? ', ' + r.senzaEmail + ' senza email' : ''})</span>`;
+    } catch (e) { box.className = 'appbox no'; box.textContent = e.message; }
+  }, 300);
+}
+function scaricaBase64(f) {
+  const bin = atob(f.data), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([arr], { type: f.mime })); a.download = f.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+async function comScarica(btn) {
+  btn.disabled = true; const t = btn.textContent; btn.textContent = 'Preparo il file…';
+  try { scaricaBase64(await api('comunicazione', Object.assign(comParametri(), { modo: 'scarica', oggetto: $('#com').elements.oggetto.value }))); }
+  catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = t;
+}
+async function comInvia(btn) {
+  const f = $('#com'), p = Object.assign(comParametri(), { modo: 'invia', oggetto: f.elements.oggetto.value.trim(), testo: f.elements.testo.value.trim(), a: f.elements.a.value });
+  if (!p.oggetto || !p.testo) return toast("Scrivi l'oggetto e il testo", true);
+  if (!p.a) return toast('Nessun indirizzo di invio configurato', true);
+  if (!confirm('Inviare la comunicazione e l\'elenco Excel a ' + p.a + '?')) return;
+  btn.disabled = true; btn.textContent = 'Invio…';
+  try {
+    p.allegati = await Promise.all([...f.elements.allegati.files].slice(0, 5).map(readFile));
+    const r = await api('comunicazione', p);
+    closeModal(); toast('Inviata a ' + p.a + ' con l\'elenco di ' + r.persone + ' persone');
+  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '✉ Invia'; }
+}
 function personByEmail(e) {
   const a = (S.data.anagrafica || []).find(r => r.proprietario === e || String(r.email).toLowerCase() === e);
   return a ? (a.nome + ' ' + a.cognome).trim() : e;
@@ -101,7 +204,7 @@ async function boot() {
 }
 
 /* ===================== STRUTTURA ===================== */
-const ORDINE_SCHEDE = ['anagrafica', 'bandi', 'corsi', 'fatture'];
+const ORDINE_SCHEDE = ['anagrafica', 'operatori', 'bandi', 'corsi', 'fatture'];
 function tabs() {
   const keys = Object.keys(S.me.entities).concat(S.me.bandi === false ? [] : ['bandi']);
   keys.sort((a, b) => (ORDINE_SCHEDE.indexOf(a) + 1 || 99) - (ORDINE_SCHEDE.indexOf(b) + 1 || 99));
@@ -134,15 +237,15 @@ async function renderEntity(k, reload) {
   }
   if (k === 'fatture' && gestore()) await caricaAnagrafica();
   if (S.tab !== k) return;
-  const canCreate = E.livello !== 'lettura' && E.creano.indexOf(S.me.user.ruolo) >= 0;
+  const canCreate = E.livello !== 'lettura' && E.creano.indexOf(S.me.user.ruolo) >= 0 && !(k === 'anagrafica' && !isAdmin() && S.data[k].length);
   m.innerHTML = `<div class="toolbar"><div><h2>${esc(E.title)}</h2><div class="muted small">${esc(E.desc || '')}${scopeHint(E)}</div></div><div class="sp"></div>
     <input type="search" id="q" placeholder="Cerca…" value="${esc(S.q)}">
-    ${isAdmin() ? `<select id="terr"><option value="">Tutti i territori</option>${territori().map(t => `<option ${t === S.terr ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
+    ${nazionale() && k !== 'anagrafica' ? `<select id="terr"><option value="">Tutti i territori</option>${territori().map(t => `<option ${t === S.terr ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
     <button class="btn" title="Aggiorna" onclick="renderEntity('${k}',true)">↻</button>
     <button class="btn" onclick="exportCsv('${k}')">Esporta CSV</button>
     ${canCreate ? (k === 'fatture'
       ? `<button class="btn primary" onclick="openForm('fatture',null,'Fattura')">+ Fattura / ricevuta</button><button class="btn primary" onclick="openRimborso(null)">+ Rimborso spese</button>${S.me.archivio ? `<a class="btn" href="${esc(S.me.archivio)}" target="_blank" rel="noopener">Archivio su Drive</a>` : ''}`
-      : `<button class="btn primary" onclick="openForm('${k}')">+ Nuovo</button>`) : ''}</div>
+      : `<button class="btn primary" onclick="openForm('${k}')">+ Nuovo</button>`) : ''}${k === 'operatori' && S.me.comunicazione ? '<button class="btn" onclick="openComunicazione()">✉ Comunicazione</button>' : ''}</div>
     <div class="panel" id="list"></div>`;
   $('#q').addEventListener('input', e => { S.q = e.target.value; renderList(k); });
   if ($('#terr')) $('#terr').addEventListener('change', e => { S.terr = e.target.value; renderList(k); });
@@ -152,6 +255,8 @@ function scopeHint(E) {
   const r = S.me.user.ruolo;
   if (E.livello === 'lettura') return ' · sola lettura';
   if (r === 'admin') return ' · vedi tutti i territori';
+  if (E === S.me.entities.anagrafica) return ' · vedi e modifichi solo la tua scheda';
+  if (NAZIONALI.indexOf(r) >= 0) return ' · vedi tutti i territori';
   if (r === 'referente') return ' · vedi il territorio ' + S.me.user.territorio;
   return E.scope === 'own' ? ' · vedi solo i tuoi dati' : ' · vedi il territorio ' + S.me.user.territorio + ' (modifichi solo i tuoi)';
 }
@@ -163,7 +268,7 @@ function territori() {
 function filtered(k) {
   const E = S.me.entities[k], q = S.q.trim().toLowerCase();
   return (S.data[k] || []).filter(r => {
-    if (S.terr && isAdmin() && r.territorio !== S.terr) return false;
+    if (S.terr && nazionale() && k !== 'anagrafica' && r.territorio !== S.terr) return false;
     if (!q) return true;
     return E.fields.map(f => f.type === 'persone' ? String(r[f.id]).split(',').map(personName).join(' ') : r[f.id])
       .concat([r.territorio]).join(' ').toLowerCase().indexOf(q) >= 0;
@@ -172,13 +277,14 @@ function filtered(k) {
 function renderList(k) {
   const E = S.me.entities[k], rows = filtered(k);
   const cols = E.list.map(id => E.fields.find(f => f.id === id)).filter(Boolean);
-  const showTerr = S.me.user.ruolo === 'admin';
+  const showTerr = nazionale() && !(k === 'anagrafica' && !isAdmin());
   const fileCols = E.fields.filter(f => f.type === 'file' && E.list.indexOf(f.id) < 0);
   const showDoc = k === 'fatture' && fileCols.length, showChi = k === 'fatture' && gestore();
   const docs = r => fileCols.map(f => parseFiles(r[f.id]).map(x => `<a href="#" title="${esc(x.name)}" onclick="event.stopPropagation();dl('${k}','${esc(r.id)}','${esc(x.id)}');return false">📎 ${esc(x.name.length > 22 ? x.name.slice(0, 20) + '…' : x.name)}</a>`).join('<br>')).filter(Boolean).join('<br>');
   const chi = r => esc(r.r_nome || personByEmail(r.proprietario));
-  $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>${showChi ? '<th>Richiedente</th>' : ''}${cols.map(f => `<th>${esc(f.label)}</th>`).join('')}${showDoc ? '<th>Documenti</th>' : ''}${showTerr ? '<th>Territorio</th>' : ''}<th></th></tr></thead><tbody>
-    ${rows.map(r => `<tr class="click" onclick="openForm('${k}','${esc(r.id)}')">${showChi ? `<td>${chi(r)}</td>` : ''}${cols.map(f => `<td>${displayVal(f, r[f.id], true)}</td>`).join('')}${showDoc ? `<td class="docs">${docs(r)}</td>` : ''}${showTerr ? `<td>${esc(r.territorio)}</td>` : ''}<td class="lock">${r._canWrite ? '' : 'sola lettura'}</td></tr>`).join('')
+  const showApp = k === 'fatture';
+  $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>${showChi ? '<th>Richiedente</th>' : ''}${cols.map(f => `<th>${esc(f.label)}</th>`).join('')}${showDoc ? '<th>Documenti</th>' : ''}${showApp ? '<th>Approvazione</th>' : ''}${showTerr ? '<th>Territorio</th>' : ''}<th></th></tr></thead><tbody>
+    ${rows.map(r => `<tr class="click" onclick="openForm('${k}','${esc(r.id)}')">${showChi ? `<td>${chi(r)}</td>` : ''}${cols.map(f => `<td>${displayVal(f, r[f.id], true)}</td>`).join('')}${showDoc ? `<td class="docs">${docs(r)}</td>` : ''}${showApp ? `<td class="app">${cellaApprovazione(r)}</td>` : ''}${showTerr ? `<td>${esc(r.territorio)}</td>` : ''}<td class="lock">${r._canWrite ? '' : 'sola lettura'}</td></tr>`).join('')
     || `<tr><td class="empty" colspan="${cols.length + 4}">Nessun record${S.q ? ' per questa ricerca' : ''}.</td></tr>`}
     </tbody></table></div><div class="count">${rows.length} record</div>`;
 }
@@ -191,13 +297,15 @@ function openForm(k, id, tipoNuovo) {
   if (id && !r) return toast('Record non trovato', true);
   if (k === 'fatture' && TIPI_RIMB.indexOf(r ? r.tipo : tipoNuovo) >= 0) return openRimborso(id);
   const ro = r ? !r._canWrite : false, rec = r ? Object.assign({}, r) : (tipoNuovo ? { tipo: tipoNuovo } : {});
+  const lockEmail = k === 'anagrafica' && !isAdmin();
+  if (lockEmail) rec.email = S.me.user.email;
   const tipo = rec.tipo || '';
-  const terrField = isAdmin()
+  const terrField = (isAdmin() || (nazionale() && k !== 'anagrafica'))
     ? `<div class="field"><label>Territorio</label><input name="__territorio" list="terrlist" value="${esc(rec.territorio || S.terr || '')}" ${ro ? 'disabled' : ''}><datalist id="terrlist">${territori().map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>`
     : '';
   openModal(`<div class="head"><h2>${k === 'fatture' ? (r ? esc(r.tipo) : 'Nuova fattura / ricevuta') : (r ? esc(E.title) : 'Nuovo – ' + esc(E.title))}</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
     ${ro ? '<div class="note">Puoi solo consultare questo record.</div>' : ''}
-    <form id="form" class="form" onsubmit="return false">${E.fields.filter(f => attivoPer(f, tipo)).map(f => fieldHtml(f, rec[f.id] || (!r && f.default) || '', ro || (f.gestione && !gestore()), k, r ? r.id : '', f.id === 'tipo' && k === 'fatture')).join('')}${terrField}</form>
+    <form id="form" class="form" onsubmit="return false">${E.fields.filter(f => attivoPer(f, tipo)).map(f => fieldHtml(f, rec[f.id] || (!r && f.default) || '', ro || (f.gestione && !gestore()) || (lockEmail && f.id === 'email'), k, r ? r.id : '', f.id === 'tipo' && k === 'fatture')).join('')}${terrField}</form>
     ${r ? `<div class="meta">${r.territorio ? 'Territorio: ' + esc(r.territorio) + ' · ' : ''}Creato da ${esc(r.proprietario)} il ${esc(fmtDate(r.creato))} · ultima modifica ${esc(fmtDate(r.aggiornato))} di ${esc(r.aggiornatoDa)}</div>` : ''}
     <div class="actions">${r && !ro ? `<button class="btn danger" onclick="removeRec('${k}','${esc(r.id)}',this)">Elimina</button>` : ''}<span class="sp"></span>
       <button class="btn" onclick="closeModal()">Annulla</button>${ro ? '' : `<button class="btn primary" onclick="saveRec('${k}',${r ? `'${esc(r.id)}'` : 'null'},this)">Salva</button>`}</div>`);
@@ -378,19 +486,23 @@ async function openRimborso(id) {
   let profilo = null, elenco = [];
   if (!v) {
     profilo = await mieiDati();
+    if (!profilo && !isAdmin()) return openModal(`<div class="head"><h2>Rimborso spese</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
+      <div class="note warn">I rimborsi si chiedono solo per sé stessi, con i dati della propria scheda in Anagrafica. Non trovo ancora la tua scheda: compilala e poi torna qui.</div>
+      <div class="actions"><span class="sp"></span><button class="btn" onclick="closeModal()">Annulla</button>${S.me.entities.anagrafica && S.me.entities.anagrafica.livello === 'modifica' ? '<button class="btn primary" onclick="nuovaAnagrafica()">Compila l\'Anagrafica</button>' : ''}</div>`);
     v = Object.assign({ tipo: 'Rimborso spese', data: new Date().toISOString().slice(0, 10), r_email: S.me.user.email, r_luogoData: '' }, profilo ? datiRimborso(profilo) : {});
   }
-  if (!ro && gestore()) elenco = (await caricaAnagrafica()).slice().sort((x, y) => (x.cognome + x.nome).localeCompare(y.cognome + y.nome));
+  if (!ro && isAdmin()) elenco = (await caricaAnagrafica()).slice().sort((x, y) => (x.cognome + x.nome).localeCompare(y.cognome + y.nome));
   if (!v.r_dirigente) v.r_dirigente = (S.me.dirigenti || [])[0] || '';
   const F = id => E.fields.find(f => f.id === id);
   const dis = ro ? 'disabled' : '';
-  const inp = (id, cls, type, ph) => `<input name="${id}" class="mi ${cls || ''}" type="${type || 'text'}" value="${esc(v[id] || '')}" placeholder="${esc(ph || '')}" ${dis}>`;
+  const bloccati = isAdmin() ? [] : ['r_nome', 'r_cf', 'r_qualifica', 'r_tessera', 'r_email', 'r_telefono', 'r_indirizzo', 'r_intestatario', 'r_iban'];
+  const inp = (id, cls, type, ph) => `<input name="${id}" class="mi ${cls || ''}${bloccati.indexOf(id) >= 0 ? ' locked' : ''}" type="${type || 'text'}" value="${esc(v[id] || '')}" placeholder="${esc(ph || '')}" ${dis}${bloccati.indexOf(id) >= 0 ? ' readonly title="Dato preso dall\'Anagrafica: per cambiarlo modifica la tua scheda"' : ''}>`;
   const num = (id, ph) => `<input name="${id}" class="mi n" type="number" step="0.01" min="0" value="${esc(v[id] || '')}" placeholder="${ph || '0,00'}" ${dis}>`;
   const firma = parseFiles(v.r_firma)[0];
   const gest = E.fields.filter(f => f.gestione);
   openModal(`<div class="head"><h2>${r ? 'Rimborso spese' : 'Nuovo rimborso spese'}</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
-    ${ro ? '<div class="note">Puoi solo consultare questa richiesta.</div>'
-      : r ? '' : profilo ? '<div class="note">I tuoi dati sono presi dall\'Anagrafica: controllali. I totali si calcolano da soli.</div>'
+    ${ro ? `<div class="note">${r && (r.stato === 'Approvata' || r.stato === 'Pagata') ? 'Rimborso già approvato: non si può più modificare.' : 'Puoi solo consultare questa richiesta.'}</div>`
+      : r ? '' : profilo ? `<div class="note">I tuoi dati sono presi dalla tua scheda in Anagrafica${isAdmin() ? '' : ' e non si modificano qui: per correggerli aggiorna l\'Anagrafica'}. I totali si calcolano da soli.</div>`
       : `<div class="note warn">Non trovo la tua scheda in Anagrafica, quindi i dati non sono precompilati. ${S.me.entities.anagrafica && S.me.entities.anagrafica.livello === 'modifica' ? '<button class="btn small" onclick="nuovaAnagrafica()">Compila l\'Anagrafica</button>' : 'Chiedi all\'amministratore di inserirla.'}</div>`}
     ${elenco.length ? `<div class="mr"><b>Compila con i dati di</b><select class="mi w2" onchange="compilaDa(this.value)"><option value="">— scegli dall'Anagrafica —</option>${elenco.map(a => `<option value="${esc(a.id)}">${esc((a.cognome + ' ' + a.nome).trim())}${a.territorio ? ' · ' + esc(a.territorio) : ''}</option>`).join('')}</select></div>` : ''}
     <form id="form" class="mod" onsubmit="return false">
@@ -423,12 +535,15 @@ async function openRimborso(id) {
       <h4>Dati per il pagamento</h4>
       <div class="mr"><span>Bonifico su Conto Corrente intestato a:</span>${inp('r_intestatario', 'w3')}</div>
       <div class="mr"><b>IBAN</b>${inp('r_iban', 'w3', 'text', 'IT00 A000 0000 0000 0000 0000 000')}</div>
-      ${gest.length ? `<h4>Gestione</h4><div class="form">${gest.map(f => fieldHtml(f, v[f.id] || (!r && f.default) || '', ro || !gestore(), k, r ? r.id : '')).join('')}</div>` : ''}
+      ${r ? `<h4>Approvazione</h4><div class="appbox ${r.stato === 'Respinta' ? 'no' : (r.stato === 'Approvata' || r.stato === 'Pagata') ? 'si' : ''}">${{ Approvata: '✓ Approvato', Pagata: '✓ Approvato e pagato', Respinta: '✕ Respinto' }[r.stato] || 'In attesa di approvazione da ' + esc(S.me.emailApprovatore || 'giochidatavolo@csi-net.it')}${r.approvatoDa ? ` <span class="muted small">da ${esc(r.approvatoDa)} il ${esc(fmtDate(r.dataApprovazione))}</span>` : ''}${r.stato === 'Respinta' && r.proprietario === S.me.user.email ? '<div class="small">Correggi il modulo e premi "Salva e invia": tornerà in attesa di approvazione.</div>' : ''}</div>` : ''}
+      ${gest.length && (gestore() || S.me.approvatore) && r ? `<h4>Gestione</h4><div class="form">${gest.map(f => fieldHtml(f, v[f.id] || '', ro || (f.id === 'stato' ? !S.me.approvatore : !gestore()), k, r.id)).join('')}</div>` : ''}
     </form>
     ${r ? `<div class="meta">Creato da ${esc(r.proprietario)} il ${esc(fmtDate(r.creato))} · ultima modifica ${esc(fmtDate(r.aggiornato))} di ${esc(r.aggiornatoDa)}</div>` : ''}
     <div class="actions">${r && !ro ? `<button class="btn danger" onclick="removeRec('fatture','${esc(r.id)}',this)">Elimina</button>` : ''}<span class="sp"></span>
       <button class="btn" onclick="stampaRimborso()">Stampa / PDF</button><button class="btn" onclick="closeModal()">Annulla</button>
-      ${ro ? '' : `<button class="btn primary" onclick="saveRec('fatture',${r ? `'${esc(r.id)}'` : 'null'},this)">Salva e invia</button>`}</div>`);
+      ${r && S.me.approvatore && r.stato !== 'Approvata' && r.stato !== 'Pagata' ? `<button class="btn danger" onclick="approva('${esc(r.id)}','Respinta',this)">✕ Respingi</button><button class="btn ok" onclick="approva('${esc(r.id)}','Approvata',this)">✓ Approva</button>` : ''}
+      ${r && S.me.approvatore && r.stato === 'Approvata' ? `<button class="btn ok" onclick="approva('${esc(r.id)}','Pagata',this)">Segna pagato</button>` : ''}
+      ${ro ? '' : `<button class="btn primary" onclick="saveRec('fatture',${r ? `'${esc(r.id)}'` : 'null'},this)">${S.me.approvatore && r ? 'Salva' : 'Salva e invia'}</button>`}</div>`);
   $('#modal .box').classList.add('wide');
   const form = $('#form');
   form.addEventListener('input', e => { if (e.target.name === 'r_totaleLettere') e.target.dataset.manual = e.target.value ? '1' : ''; rimbCalc(); });
@@ -552,25 +667,53 @@ async function renderUsers(reload) {
     <button class="btn primary" onclick="openUser()">+ Nuovo utente</button></div>
     <div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Territorio</th><th>Schede</th><th>Attivo</th></tr></thead><tbody>
     ${L.map(u => `<tr class="click" onclick="openUser('${esc(u.email)}')"><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${esc(RUOLI[u.ruolo])}</td><td>${esc(u.territorio)}</td><td class="small">${accessoSummary(u)}</td><td>${u.attivo === 'No' ? '<span class="pill r">No</span>' : '<span class="pill g">Sì</span>'}</td></tr>`).join('') || '<tr><td class="empty" colspan="6">Nessun utente.</td></tr>'}
-    </tbody></table></div></div>`;
+    </tbody></table></div></div>
+    <div class="toolbar" style="margin-top:22px"><div><h2>Destinatari comunicazioni</h2><div class="muted small">Gli indirizzi a cui si possono inviare le comunicazioni con l'elenco Excel (menu "Invia a" nella scheda Operatori).</div></div></div>
+    <div class="panel"><div id="destList" class="dest"><span class="muted">Caricamento…</span></div>
+      <div class="dest-add"><input type="email" id="destNew" placeholder="nuovo@indirizzo.it"><button class="btn primary" onclick="destAggiungi()">+ Aggiungi</button></div></div>`;
+  destRender();
   $('#q').addEventListener('input', e => { S.q = e.target.value; clearTimeout(S._uq); S._uq = setTimeout(() => { renderUsers(); const i = $('#q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
+}
+async function destRender(lista) {
+  try { if (lista) S.dest = lista; else if (!S.dest) S.dest = await api('destinatari'); } catch (e) { const b = $('#destList'); if (b) b.innerHTML = `<span class="note err">${esc(e.message)}</span>`; return; }
+  const box = $('#destList'); if (!box) return;
+  box.innerHTML = S.dest.length ? S.dest.map(e => `<span class="dest-item">${esc(e)} <button class="icon" title="Rimuovi" onclick="destRimuovi('${esc(e)}')">✕</button></span>`).join('')
+    : '<span class="muted">Nessun indirizzo: nessuno potrà inviare comunicazioni finché non ne aggiungi uno.</span>';
+}
+async function destSalva(lista) {
+  try {
+    const out = await api('saveDestinatari', { lista: lista });
+    destRender(out);
+    if (S.me.comunicazione) S.me.comunicazione.destinatari = out;
+    toast('Destinatari aggiornati');
+  } catch (e) { toast(e.message, true); }
+}
+function destAggiungi() {
+  const i = $('#destNew'), e = i.value.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return toast('Email non valida', true);
+  i.value = ''; destSalva((S.dest || []).concat([e]));
+}
+function destRimuovi(e) {
+  if (!confirm('Togliere ' + e + ' dai destinatari delle comunicazioni?')) return;
+  destSalva((S.dest || []).filter(x => x !== e));
 }
 const LIVELLI = { modifica: 'Modifica', lettura: 'Sola lettura', nascosta: 'Nascosta' };
 function accessoSummary(u) {
   if (u.ruolo === 'admin') return '<span class="pill g">Tutte, in modifica</span>';
   const acc = u.accesso || {};
   return (S.me.schede || []).map(s => {
-    const l = acc[s.k] || 'modifica';
+    const l = acc[s.k] || s.predefinito || 'modifica';
     return `<span class="pill ${l === 'modifica' ? 'g' : l === 'lettura' ? 'y' : 'r'}" title="${esc(LIVELLI[l])}">${esc(s.title)}${l === 'lettura' ? ' (lettura)' : ''}</span>`;
-  }).filter((x, i) => ((u.accesso || {})[S.me.schede[i].k] || 'modifica') !== 'nascosta').join(' ') || '<span class="muted">Nessuna</span>';
+  }).filter((x, i) => ((u.accesso || {})[S.me.schede[i].k] || S.me.schede[i].predefinito || 'modifica') !== 'nascosta').join(' ') + (u.comunicazioni === 'Sì' ? ' <span class="pill b">✉ Comunicazioni</span>' : '') || '<span class="muted">Nessuna</span>';
 }
 function accessoHtml(u) {
   const acc = u.accesso || {};
   return `<div class="field full" id="accBox" ${u.ruolo === 'admin' ? 'style="display:none"' : ''}><label>Accesso alle schede</label>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Scheda</th>${Object.keys(LIVELLI).map(l => `<th>${LIVELLI[l]}</th>`).join('')}</tr></thead><tbody>
-    ${(S.me.schede || []).map(s => `<tr><td>${esc(s.title)}</td>${Object.keys(LIVELLI).map(l => `<td><input type="radio" name="acc_${s.k}" value="${l}" style="width:auto" ${(acc[s.k] || 'modifica') === l ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}
+    ${(S.me.schede || []).map(s => `<tr><td>${esc(s.title)}</td>${Object.keys(LIVELLI).map(l => `<td><input type="radio" name="acc_${s.k}" value="${l}" style="width:auto" ${(acc[s.k] || s.predefinito || 'modifica') === l ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}
     </tbody></table></div>
-    <div class="muted small">"Modifica" segue le regole del ruolo: il formatore modifica solo i propri dati, il referente quelli del suo territorio.</div></div>
+    <div class="field" style="margin-top:10px"><label class="chk"><input type="checkbox" name="comunicazioni" ${u.comunicazioni === 'Sì' ? 'checked' : ''}> Può preparare e inviare comunicazioni (serve la scheda Operatori visibile)</label></div>
+    <div class="muted small">La scheda Operatori parte nascosta: abilitala solo a chi deve vederla. Il referente vede solo gli operatori del suo territorio. "Modifica" segue le regole del ruolo: il formatore modifica solo i propri dati, il referente quelli del suo territorio, dirigente e direttore tecnico quelli di tutti i territori. L'anagrafica di ciascuno resta visibile solo a lui e all'amministratore.</div></div>
     <div class="field full" id="accAdmin" ${u.ruolo === 'admin' ? '' : 'style="display:none"'}><div class="note">L'amministratore vede e modifica tutte le schede.</div></div>`;
 }
 function openUser(email) {
@@ -591,7 +734,7 @@ async function saveUser(btn) {
   const f = $('#form').elements;
   const accesso = {};
   (S.me.schede || []).forEach(s => { const r = $('#form').querySelector(`input[name="acc_${s.k}"]:checked`); if (r) accesso[s.k] = r.value; });
-  const user = { email: f.email.value.trim(), nome: f.nome.value.trim(), ruolo: f.ruolo.value, territorio: f.territorio.value.trim(), attivo: f.attivo.value, note: f.note.value.trim(), accesso: accesso };
+  const user = { email: f.email.value.trim(), nome: f.nome.value.trim(), ruolo: f.ruolo.value, territorio: f.territorio.value.trim(), attivo: f.attivo.value, note: f.note.value.trim(), accesso: accesso, comunicazioni: f.comunicazioni && f.comunicazioni.checked ? 'Sì' : 'No' };
   btn.disabled = true;
   try {
     S.users = await api('saveUser', { user: user });
