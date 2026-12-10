@@ -25,7 +25,7 @@ const isAdmin = () => S.me && S.me.user.ruolo === 'admin';
 const NAZIONALI = ['referente nazionale', 'dirigente', 'direttore tecnico'];
 const nazionale = () => S.me && (isAdmin() || NAZIONALI.indexOf(S.me.user.ruolo) >= 0);   // vede tutti i territori
 const gestore = () => S.me && (nazionale() || S.me.user.ruolo === 'referente');
-const RUOLI = { admin: 'Amministratore', 'referente nazionale': 'Referente nazionale', dirigente: 'Dirigente', 'direttore tecnico': 'Direttore tecnico', referente: 'Referente territoriale', formatore: 'Formatore' };
+const RUOLI = { admin: 'Amministratore', 'referente nazionale': 'Referente nazionale', dirigente: 'Dirigente', 'direttore tecnico': 'Direttore tecnico', referente: 'Referente territoriale', formatore: 'Formatore', 'formazione ecm': 'Formazione ECM' };
 const ruoliDi = u => (u.ruoli && u.ruoli.length ? u.ruoli : [u.ruolo]);
 const ruoliLabel = u => ruoliDi(u).map(r => RUOLI[r] || r).join(', ');
 function ruoloLabel(u) { return ruoliLabel(u) + (u.territorio ? ' – ' + u.territorio : ''); }
@@ -67,7 +67,7 @@ async function approva(id, esito, btn) {
   } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
 }
 /* ===================== COMUNICAZIONI ===================== */
-const COM_RUOLI = [['formatore', 'Formatori'], ['referente', 'Referenti territoriali'], ['referente nazionale', 'Referenti nazionali'], ['dirigente', 'Dirigenti'], ['direttore tecnico', 'Direttori tecnici'], ['admin', 'Amministratori']];
+const COM_RUOLI = [['formatore', 'Formatori'], ['referente', 'Referenti territoriali'], ['referente nazionale', 'Referenti nazionali'], ['dirigente', 'Dirigenti'], ['direttore tecnico', 'Direttori tecnici'], ['formazione ecm', 'Formazione ECM'], ['admin', 'Amministratori']];
 function openComunicazione() {
   const terr = [...new Set((S.data.operatori || []).map(r => r.territorio).concat(S.me.territori || []).filter(Boolean))].sort();
   const chk = (name, val, label, on) => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(val)}" ${on ? 'checked' : ''}> ${esc(label)}</label>`;
@@ -254,6 +254,7 @@ function onCredential(r) { S.token = r.credential; sessionStorage.setItem('pt', 
 function logout(msg) {
   sessionStorage.removeItem('pt'); localStorage.removeItem('ps');
   Object.assign(S, { token: null, me: null, data: {}, bandi: null, users: null });
+  if (S.ecm) { clearInterval(S.ecm.timer); S.ecm.data = null; }
   closeModal();
   if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
   loginView(typeof msg === 'string' ? msg : '');
@@ -266,7 +267,7 @@ async function boot() {
   if (!tabs().length) { $('#main').innerHTML = '<div class="note">Non hai ancora accesso a nessuna scheda. Chiedi all\'amministratore di abilitarti.</div>'; return; }
   go(S.tab && tabs().some(t => t.k === S.tab) ? S.tab : tabs()[0].k);
   // carica in sottofondo le altre schede, così quando le apri sono già pronte
-  setTimeout(() => Object.keys(S.me.entities).forEach(k => { if (k !== S.tab) precarica(k).catch(() => {}); }), 300);
+  if (!ecmSolo()) setTimeout(() => Object.keys(S.me.entities).forEach(k => { if (k !== S.tab) precarica(k).catch(() => {}); }), 300);
 }
 const PRE = {};
 function precarica(k) {
@@ -280,7 +281,8 @@ const ORDINE_SCHEDE = ['anagrafica', 'operatori', 'bandi', 'corsi', 'fatture'];
 function tabs() {
   const keys = Object.keys(S.me.entities).concat(S.me.bandi === false ? [] : ['bandi']);
   keys.sort((a, b) => (ORDINE_SCHEDE.indexOf(a) + 1 || 99) - (ORDINE_SCHEDE.indexOf(b) + 1 || 99));
-  const t = keys.map(k => ({ k: k, title: k === 'bandi' ? 'Bandi' : S.me.entities[k].title }));
+  const t = ecmSolo() ? [] : keys.map(k => ({ k: k, title: k === 'bandi' ? 'Bandi' : S.me.entities[k].title }));
+  if (ecmAccesso()) t.push({ k: 'ecm', title: 'ECM – Formazione' });
   if (isAdmin()) t.push({ k: 'utenti', title: 'Utenti' });
   return t;
 }
@@ -297,6 +299,7 @@ function go(k) {
   S.tab = k; S.q = ''; renderTabs();
   if (k === 'bandi') return renderBandi();
   if (k === 'utenti') return renderUsers();
+  if (k === 'ecm') return renderEcm();
   renderEntity(k);
 }
 

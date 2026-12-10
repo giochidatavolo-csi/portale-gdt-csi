@@ -157,3 +157,56 @@ td.app { white-space: nowrap; }
 .people.corsi label { font-size: 13px; }
 #partecipanti { margin-top: 14px; }
 table.tbl.small td, table.tbl.small th { font-size: 13px; padding: 6px 8px; }
+
+/* sezione ECM – Formazione */
+button.icon { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 15px; padding: 2px 6px; border-radius: 6px; }
+button.icon:hover { background: var(--blu2); color: var(--blu); }
+.ecm-sub { margin-bottom: 16px; }
+.ecm-badge { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 10px; background: var(--blu2); color: var(--blu); font-size: 11.5px; font-weight: 700; text-align: center; }
+.chip.active .ecm-badge { background: rgba(255,255,255,.25); color: #fff; }
+.ecm-rosso { color: var(--r); } .ecm-verde { color: var(--g); }
+.ecm-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.ecm-kpi { background: #fff; border: 1px solid var(--bord); border-left: 4px solid var(--blu); border-radius: 10px; padding: 12px 14px; }
+.ecm-kpi .t { font-size: 12.5px; color: var(--muted); }
+.ecm-kpi .v { font-size: 24px; font-weight: 700; margin: 2px 0; }
+.ecm-kpi .s { font-size: 12px; color: var(--muted); }
+.ecm-kpi.pos { border-left-color: var(--g); } .ecm-kpi.neg { border-left-color: var(--r); } .ecm-kpi.neg .v { color: var(--r); }
+.ecm-kpi.warn { border-left-color: var(--y); }
+.tbl.ecm-num td + td, .tbl.ecm-num th + th { text-align: right; white-space: nowrap; }
+.tbl tr.ecm-tot td { font-weight: 700; background: #f7f9fb; }
+.tbl tr.ecm-att td { outline: 2px solid var(--blu); outline-offset: -2px; font-weight: 700; }
+.tbl td.ecm-neg { background: var(--rbg); color: var(--r); } .tbl td.ecm-pos { background: var(--gbg); color: var(--g); }
+.ecm-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.ecm-2col h3, #ecm h3 { font-size: 16px; margin: 18px 0 8px; }
+.ecm-gruppo { padding: 6px 16px 10px; margin-bottom: 14px; }
+.ecm-gtit { font-weight: 700; color: var(--blu); padding: 8px 0; border-bottom: 1px solid var(--bord); margin-bottom: 4px; }
+.ecm-prow { display: grid; grid-template-columns: minmax(220px, 2fr) 1fr 1fr 1fr; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid #f0f2f5; }
+.ecm-prow.single { grid-template-columns: minmax(220px, 2fr) 3fr; }
+.ecm-prow.single > div:last-child { max-width: 420px; }
+.ecm-prow.head { font-size: 12.5px; font-weight: 700; color: var(--muted); border-bottom: 0; padding-bottom: 0; }
+.ecm-prow label { font-weight: 600; font-size: 14px; }
+.ecm-unit { display: flex; align-items: center; gap: 6px; } .ecm-unit span { color: var(--muted); width: 14px; }
+.ecm-dom { padding: 12px 16px; margin-bottom: 10px; cursor: pointer; }
+.ecm-dom:hover { border-color: var(--blu); }
+.ecm-dom .q { display: flex; gap: 10px; align-items: flex-start; font-weight: 600; }
+.ecm-dom .q > div { flex: 1; }
+.ecm-dom .n { background: var(--blu); color: #fff; border-radius: 50%; min-width: 24px; height: 24px; display: grid; place-items: center; font-size: 12px; }
+.ecm-dom .r { margin: 8px 0 4px 34px; white-space: pre-wrap; }
+.ecm-dom .muted.small { margin-left: 34px; }
+.ecm-composer { padding: 12px 14px; margin-top: 12px; }
+.ecm-composer .row { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.ecm-composer .row select { width: auto; } .ecm-composer .row .sp { flex: 1; }
+.ecm-composer .row input { flex: 1; min-width: 200px; }
+.ecm-nota { background: #fff; border: 1px solid var(--bord); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+.ecm-nota .h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ecm-nota .h .sp { flex: 1; }
+.ecm-nota .t { white-space: pre-wrap; margin-top: 4px; }
+.ecm-log > div { padding: 5px 0; border-bottom: 1px solid #f0f2f5; font-size: 14px; }
+@media (max-width: 720px) {
+  .ecm-2col { grid-template-columns: 1fr; }
+  .ecm-prow, .ecm-prow.single { grid-template-columns: 1fr; }
+  .ecm-prow.head { display: none; }
+}
+.ecm-ban { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
+.ecm-ban select { width: auto; max-width: 100%; }
+.ecm-ed { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 13px; }
