@@ -1,7 +1,7 @@
 'use strict';
 /* Portale Giochi da Tavolo – CSI
  * Sezione "ECM – Formazione": prospetto economico condiviso, domande aperte, note e documenti.
- * Modificano solo il responsabile scelto da un amministratore; le note le scrivono tutti.
+ * Chi vede e chi modifica lo decide la riga "ECM – Formazione" di Accesso alle schede (scheda Utenti); le note le scrivono tutti.
  * Dati su Fogli Google tramite Ecm.gs. Si aggiorna da solo ogni 20 secondi.
  */
 const ECM_RUOLO = 'formazione ecm';
@@ -10,7 +10,7 @@ const ECM_SUB = [['panoramica', 'Panoramica'], ['parametri', 'Parametri'], ['ris
 const ECM_POLL = 20000;
 S.ecm = { data: null, sub: 'panoramica', filtroNote: '', filtroDomande: '', timer: null, busy: false, sporco: false };
 
-function ecmAccesso() { return !!S.me && (isAdmin() || ruoliDi(S.me.user).indexOf(ECM_RUOLO) >= 0); }
+function ecmAccesso() { return !!S.me && (isAdmin() || (S.me.ecm || 'nascosta') !== 'nascosta'); }
 const ecmEdit = () => !!(S.ecm.data && S.ecm.data.puoModificare);
 /** Utente con il solo ruolo Formazione ECM: vede solo questa sezione. */
 function ecmSolo() { return !!S.me && !isAdmin() && ruoliDi(S.me.user).every(r => r === ECM_RUOLO); }
@@ -121,18 +121,9 @@ function ecmDraw() {
 }
 function ecmGo(k) { S.ecm.sub = k; ecmDraw(); }
 function ecmBanner() {
-  const D = S.ecm.data, ed = D.editor;
-  const scelta = D.admin ? `<select id="ecmEd" onchange="ecmSetEditor(this.value)"><option value="">— nessuno —</option>${(D.candidati || []).map(c => `<option value="${esc(c.email)}" ${ed && ed.email === c.email ? 'selected' : ''}>${esc(c.nome)} (${esc(c.email)})</option>`).join('')}</select>` : '';
-  if (!ed) return `<div class="note warn ecm-ban"><span><b>Nessun responsabile delle modifiche.</b> ${D.admin ? 'Scegli chi può modificare parametri, domande e documenti:' : 'Finché un amministratore non lo sceglie, la sezione è in sola lettura (le note si possono scrivere).'}</span>${scelta}</div>`;
-  const testo = D.puoModificare ? '<b>Sei il responsabile delle modifiche</b>: parametri, domande e documenti li modifichi solo tu. Gli altri li vedono e possono scrivere note.'
-    : `<b>Sola lettura</b>: le modifiche le fa ${esc(ed.nome)}. Per proporre un cambiamento scrivi una <a href="#" onclick="ecmGo('note');return false">nota</a>.`;
-  return `<div class="note ecm-ban"><span>${testo}</span>${D.admin ? `<span class="ecm-ed">Responsabile: ${scelta}</span>` : ''}</div>`;
-}
-async function ecmSetEditor(email) {
-  const D = S.ecm.data, c = (D.candidati || []).find(x => x.email === email);
-  if (!confirm(email ? 'Da ora solo ' + (c ? c.nome : email) + ' potrà modificare parametri, domande e documenti. Confermi?' : 'Togliere il responsabile? La sezione resterà in sola lettura per tutti.')) { ecmDraw(); return; }
-  try { S.ecm.data = await api('ecmEditor', { email: email }); ecmDraw(); toast('Responsabile aggiornato'); }
-  catch (e) { toast(e.message, true); ecmDraw(); }
+  const D = S.ecm.data, nomi = (D.editori || []).map(x => x.nome).join(', ');
+  if (D.puoModificare) return `<div class="note ecm-ban"><span><b>Puoi modificare</b> parametri, domande e documenti.${D.admin ? ` Con accesso in modifica: ${nomi ? esc(nomi) + ' e gli amministratori' : 'solo gli amministratori'} (si cambia dalla scheda Utenti, riga "ECM – Formazione").` : ''}</span></div>`;
+  return `<div class="note ecm-ban"><span><b>Sola lettura</b>: le modifiche le fa ${nomi ? esc(nomi) : 'un amministratore'}. Per proporre un cambiamento scrivi una <a href="#" onclick="ecmGo('note');return false">nota</a>.</span></div>`;
 }
 
 /* ===================== PANORAMICA ===================== */
