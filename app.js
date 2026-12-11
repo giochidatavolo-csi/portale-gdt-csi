@@ -69,7 +69,7 @@ async function approva(id, esito, btn) {
 /* ===================== COMUNICAZIONI ===================== */
 const COM_RUOLI = [['formatore', 'Formatori'], ['referente', 'Referenti territoriali'], ['referente nazionale', 'Referenti nazionali'], ['dirigente', 'Dirigenti'], ['direttore tecnico', 'Direttori tecnici'], ['formazione ecm', 'Formazione ECM'], ['admin', 'Amministratori']];
 function openComunicazione() {
-  const terr = [...new Set((S.data.operatori || []).map(r => r.territorio).concat(S.me.territori || []).filter(Boolean))].sort();
+  const terr = [...new Set((S.data.operatori || []).reduce((a, r) => a.concat(terrList(r.territorio)), []).concat(S.me.territori || []).filter(Boolean))].sort();
   const chk = (name, val, label, on) => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(val)}" ${on ? 'checked' : ''}> ${esc(label)}</label>`;
   const dest = S.me.comunicazione.destinatari || [];
   openModal(`<div class="head"><h2>Nuova comunicazione</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
@@ -77,6 +77,7 @@ function openComunicazione() {
     <form id="com" class="form" onsubmit="return false" onchange="comConta()">
       <div class="field full"><label>Operatori</label><div class="chks">${chk('liv', 'L0', 'L0', false)}${chk('liv', 'L1', 'L1', true)}${chk('liv', 'L2', 'L2', true)}<span class="sep">|</span>${chk('st', 'Attivo', 'Attivi', true)}${chk('st', 'Inattivo', 'Inattivi', false)}</div>
         <div class="muted small">Togli tutte le spunte di livello per non includere operatori (es. "solo i formatori").</div></div>
+      <div class="field full"><label class="chk"><input type="checkbox" name="nonPagato" value="1"> <b>Solo chi deve ancora pagare un corso</b> <span class="muted small">(operatori con "Non ha pagato" in almeno un corso; esclude gli utenti del portale)</span></label></div>
       <div class="field full"><label>Utenti del portale</label><div class="chks">${COM_RUOLI.map(r => chk('ruoli', r[0], r[1], false)).join('')}</div></div>
       ${terr.length ? `<div class="field full"><label>Territori <span class="muted small">(chi non ha territorio, es. i dirigenti nazionali, è sempre incluso)</span></label><div class="chks">${chk('tutti', '1', 'Tutti', true)}<span class="sep">|</span>${terr.map(t => chk('terr', t, t, true)).join('')}</div></div>` : ''}
       <div class="field full"><div id="comConta" class="appbox">Calcolo…</div></div>
@@ -98,7 +99,7 @@ function openComunicazione() {
 function comParametri() {
   const f = $('#com'), vals = n => [...f.querySelectorAll(`input[name="${n}"]:checked`)].map(i => i.value);
   const tutti = !f.elements.tutti || f.elements.tutti.checked;
-  return { filtro: { livelli: vals('liv'), stati: vals('st'), territori: tutti ? null : vals('terr') }, ruoli: vals('ruoli') };
+  return { filtro: { livelli: vals('liv'), stati: vals('st'), territori: tutti ? null : vals('terr'), nonPagato: !!(f.elements.nonPagato && f.elements.nonPagato.checked) }, ruoli: vals('ruoli') };
 }
 let comTimer = null;
 function comConta() {
@@ -135,7 +136,7 @@ async function comInvia(btn) {
   try {
     p.allegati = await Promise.all([...f.elements.allegati.files].slice(0, 5).map(readFile));
     const r = await api('comunicazione', p);
-    closeModal(); toast('Inviata a ' + p.a + ' con l\'elenco di ' + r.persone + ' persone');
+    closeModal(); toast('Inviata a ' + p.a + ' con l\'elenco di ' + r.persone + ' persone'); mailBar(r.mail);
   } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '✉ Invia'; }
 }
 /* ===================== CORSI ↔ OPERATORI ===================== */
@@ -146,17 +147,6 @@ function corsoBreve(id) {
   const c = corsoInfo(id); if (!c) return 'corso eliminato';
   const m = String(c.dataInizio || '').match(/^(\d{4})-(\d{2})/);
   return [c.livello, m ? MESI_BREVI[+m[2] - 1] + ' ' + m[1] : '', c.luogo].filter(Boolean).join(' · ');
-}
-/** Partecipanti di un corso: gli operatori che lo hanno tra i "Corsi frequentati". */
-async function partecipantiHtml(idCorso) {
-  if (!S.me.entities.operatori) return '';
-  let ops; try { ops = await precarica('operatori'); } catch (e) { return `<div class="note err">${esc(e.message)}</div>`; }
-  const L = ops.filter(o => String(o.corsi || '').split(',').indexOf(idCorso) >= 0)
-    .sort((a, b) => (a.cognome + a.nome).localeCompare(b.cognome + b.nome));
-  return `<h4>Partecipanti (${L.length})</h4>` + (L.length ? `<div class="tbl-wrap"><table class="tbl small"><thead><tr><th>Cognome e nome</th><th>Livello</th><th>Stato</th><th>Email</th><th>Territorio</th></tr></thead><tbody>
-    ${L.map(o => `<tr class="click" onclick="openForm('operatori','${esc(o.id)}')"><td>${esc(o.cognome + ' ' + o.nome)}</td><td>${esc(o.livello || '')}</td><td>${displayVal({ type: 'select' }, o.statoOperatore)}</td><td>${esc(o.email || '')}</td><td>${esc(o.territorio || '')}</td></tr>`).join('')}
-    </tbody></table></div><div class="muted small">Per aggiungere o togliere un partecipante apri la sua scheda in Operatori e modifica "Corsi frequentati".</div>`
-    : '<div class="muted small">Nessun operatore collegato a questo corso. Si collegano dalla scheda Operatori, campo "Corsi frequentati".</div>');
 }
 function personByEmail(e) {
   const a = (S.data.anagrafica || []).find(r => r.proprietario === e || String(r.email).toLowerCase() === e);
@@ -174,6 +164,7 @@ function displayVal(f, v, short) {
     case 'persone': return esc(String(v).split(',').filter(Boolean).map(personName).join(', '));
     case 'corsi': return String(v).split(',').filter(Boolean).map(id => `<span class="pill b small" title="${esc(corsoTitolo(id))}">${esc(corsoBreve(id))}</span>`).join(' ');
     case 'url': return `<a href="${esc(v)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">apri</a>`;
+    case 'links': { const n = videoList(v).length; return n ? '▶ ' + n : ''; }
     case 'email': return `<a href="mailto:${esc(v)}" onclick="event.stopPropagation()">${esc(v)}</a>`;
     case 'textarea': return esc(short && v.length > 80 ? v.slice(0, 80) + '…' : v);
     default: return esc(v);
@@ -290,7 +281,8 @@ function shell() {
   const u = S.me.user;
   app().innerHTML = `<header class="top"><div class="brand">${esc(C.TITOLO)}</div>
     <div class="who"><span>${esc(u.nome || u.email)}</span><span class="role">${esc(ruoloLabel(u))}</span><button class="btn small" onclick="logout()">Esci</button></div></header>
-    <nav class="tabs" id="tabs"></nav><main id="main"></main>`;
+    <nav class="tabs" id="tabs"></nav><main id="main"></main><footer id="mailbar"></footer>`;
+  mailBar();
 }
 function renderTabs() {
   $('#tabs').innerHTML = tabs().map(t => `<button class="${t.k === S.tab ? 'active' : ''}" onclick="go('${t.k}')">${esc(t.title)}</button>`).join('');
@@ -322,10 +314,11 @@ async function renderEntity(k, reload) {
     ${canCreate ? (k === 'fatture'
       ? `<button class="btn primary" onclick="openForm('fatture',null,'Fattura')">+ Fattura / ricevuta</button><button class="btn primary" onclick="openRimborso(null)">+ Rimborso spese</button>${S.me.archivio ? `<a class="btn" href="${esc(S.me.archivio)}" target="_blank" rel="noopener">Archivio su Drive</a>` : ''}`
       : `<button class="btn primary" onclick="openForm('${k}')">+ Nuovo</button>`) : ''}${k === 'operatori' && S.me.comunicazione ? '<button class="btn" onclick="openComunicazione()">✉ Comunicazione</button>' : ''}</div>
-    <div class="panel" id="list"></div>`;
+    <div class="panel" id="list"></div>${k === 'corsi' ? '<div id="dapagare"></div>' : ''}`;
   $('#q').addEventListener('input', e => { S.q = e.target.value; renderList(k); });
   if ($('#terr')) $('#terr').addEventListener('change', e => { S.terr = e.target.value; renderList(k); });
   renderList(k);
+  if (k === 'corsi') daPagare();
 }
 function scopeHint(E) {
   const r = S.me.user.ruolo;
@@ -336,15 +329,16 @@ function scopeHint(E) {
   if (r === 'referente') return ' · vedi il territorio ' + S.me.user.territorio;
   return E.scope === 'own' ? ' · vedi solo i tuoi dati' : ' · vedi il territorio ' + S.me.user.territorio + ' (modifichi solo i tuoi)';
 }
+const terrList = t => String(t || '').split(',').map(x => x.trim()).filter(Boolean);   // un record può avere più territori: "Palermo, Lombardia"
 function territori() {
   const set = new Set(S.me.territori || []);
-  Object.values(S.data).forEach(rows => (rows || []).forEach(r => { if (r.territorio) set.add(r.territorio); }));
+  Object.values(S.data).forEach(rows => (rows || []).forEach(r => terrList(r.territorio).forEach(t => set.add(t))));
   return [...set].sort();
 }
 function filtered(k) {
   const E = S.me.entities[k], q = S.q.trim().toLowerCase();
   return (S.data[k] || []).filter(r => {
-    if (S.terr && nazionale() && k !== 'anagrafica' && r.territorio !== S.terr) return false;
+    if (S.terr && nazionale() && k !== 'anagrafica' && terrList(r.territorio).indexOf(S.terr) < 0) return false;
     if (!q) return true;
     return E.fields.map(f => f.type === 'persone' ? String(r[f.id]).split(',').map(personName).join(' ') : f.type === 'corsi' ? String(r[f.id] || '').split(',').filter(Boolean).map(id => corsoTitolo(id) + ' ' + corsoBreve(id)).join(' ') : r[f.id])
       .concat([r.territorio]).join(' ').toLowerCase().indexOf(q) >= 0;
@@ -387,7 +381,7 @@ function openForm(k, id, tipoNuovo) {
     <div class="actions">${r && !ro ? `<button class="btn danger" onclick="removeRec('${k}','${esc(r.id)}',this)">Elimina</button>` : ''}<span class="sp"></span>
       <button class="btn" onclick="closeModal()">Annulla</button>${ro ? '' : `<button class="btn primary" onclick="saveRec('${k}',${r ? `'${esc(r.id)}'` : 'null'},this)">Salva</button>`}</div>`);
   const first = $('#form input:not([disabled]), #form select:not([disabled])'); if (first && !r) first.focus();
-  if (k === 'corsi' && r) partecipantiHtml(r.id).then(h => { const b = $('#partecipanti'); if (b) b.innerHTML = h; });
+  if (k === 'corsi' && r) corsoSezioni(r, true);
 }
 function fileBoxHtml(f, v, ro, k, recId) {
   const files = parseFiles(v);
@@ -400,6 +394,7 @@ function fieldHtml(f, v, ro, k, recId, soloDoc) {
   let inp;
   if (f.type === 'file') inp = fileBoxHtml(f, v, ro, k, recId);
   else if (f.type === 'textarea') inp = `<textarea ${name} rows="3" ${dis}>${esc(v)}</textarea>`;
+  else if (f.type === 'links') inp = `<textarea ${name} rows="3" ${dis} placeholder="Lezione 1 – Introduzione | https://youtu.be/...&#10;Lezione 2 | https://drive.google.com/...">${esc(v)}</textarea>${ro ? videoHtml(v) : ''}`;
   else if (f.type === 'select') inp = `<select ${name} ${dis}><option value="">—</option>${f.options.filter(o => !soloDoc || TIPI_RIMB.indexOf(o) < 0 || o === v).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   else if (f.type === 'corsi') {
     const sel = v.split(',').filter(Boolean), cs = (S.me.corsi || []).slice();
@@ -419,7 +414,7 @@ function fieldHtml(f, v, ro, k, recId, soloDoc) {
     const t = { email: 'email', tel: 'tel', url: 'url', date: 'date', number: 'number' }[f.type] || 'text';
     inp = `<input type="${t}" ${name} value="${esc(v)}" ${dis}>`;
   }
-  const full = f.type === 'textarea' || f.type === 'persone' || f.type === 'corsi' || f.type === 'file';
+  const full = f.type === 'textarea' || f.type === 'links' || f.type === 'persone' || f.type === 'corsi' || f.type === 'file';
   return `<div class="field${full ? ' full' : ''}"><label>${esc(f.label)}${req}</label>${inp}</div>`;
 }
 function readFile(file) {

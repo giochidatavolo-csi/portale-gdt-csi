@@ -210,3 +210,18 @@ button.icon:hover { background: var(--blu2); color: var(--blu); }
 .ecm-ban { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
 .ecm-ban select { width: auto; max-width: 100%; }
 .ecm-ed { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+
+/* corsi: partecipanti, import, mail, chi deve pagare, contatore mail */
+#mailbar { text-align: center; font-size: 12.5px; color: var(--muted); padding: 18px 12px 26px; }
+#mailbar b { color: var(--text, #222); }
+.sezione-tit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.sezione-tit h4 { margin: 0; } .sezione-tit .sp { flex: 1; }
+.tbl.part td.c { text-align: center; }
+.tbl.part tr.np td { background: #fff7e6; }
+.videos { margin: 4px 0 10px; padding-left: 18px; } .videos li { margin: 3px 0; }
+.importbox { border: 1px dashed var(--bord); border-radius: 10px; padding: 12px; margin: 10px 0; background: #fafbfc; }
+.importbox input[type=file] { margin: 8px 0; }
+.impmap { margin: 8px 0; } .impmap summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.impmap .form { margin-top: 8px; }
+.mailbox { margin-top: 18px; border-top: 1px solid var(--bord); padding-top: 6px; }
+#dapagare h3 { font-size: 16px; margin: 22px 0 8px; }
