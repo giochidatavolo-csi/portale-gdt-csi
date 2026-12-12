@@ -271,12 +271,12 @@ function precarica(k) {
 
 /* ===================== STRUTTURA ===================== */
 const ORDINE_SCHEDE = ['operatori', 'bandi', 'corsi', 'fatture'];
-/** Utente con il solo ruolo Amministrazione: vede solo Fatture e Rimborsi. */
+/** Utente con il solo ruolo Amministrazione: vede Fatture e Rimborsi e i Bandi (se non nascosti nella tabella di accesso). */
 const ammSolo = () => !!S.me && !isAdmin() && ruoliDi(S.me.user).every(r => r === 'amministrazione');
 function tabs() {
   const keys = Object.keys(S.me.entities).concat(S.me.bandi === false ? [] : ['bandi']);
   keys.sort((a, b) => (ORDINE_SCHEDE.indexOf(a) + 1 || 99) - (ORDINE_SCHEDE.indexOf(b) + 1 || 99));
-  if (ammSolo()) return S.me.entities.fatture ? [{ k: 'fatture', title: 'Fatture e Rimborsi' }] : [];
+  if (ammSolo()) return (S.me.entities.fatture ? [{ k: 'fatture', title: 'Fatture e Rimborsi' }] : []).concat(S.me.bandi === false ? [] : [{ k: 'bandi', title: 'Bandi' }]);
   const t = ecmSolo() ? [] : keys.map(k => ({ k: k, title: k === 'bandi' ? 'Bandi' : S.me.entities[k].title }));
   if (isAdmin()) t.push({ k: 'bilancio', title: 'Bilancio' });
   if (ecmAccesso()) t.push({ k: 'ecm', title: 'ECM – Formazione' });
@@ -393,7 +393,7 @@ async function openForm(k, id, tipoNuovo) {
     : '';
   openModal(`<div class="head"><h2>${k === 'fatture' ? (r ? esc(r.tipo) : 'Nuova fattura / ricevuta') : (r ? esc(E.title) : 'Nuovo – ' + esc(E.title))}</h2><button class="btn small" onclick="closeModal()">Chiudi</button></div>
     ${ro ? '<div class="note">Puoi solo consultare questo record.</div>' : ''}
-    ${!isAdmin() && E.fields.some(f => f.sensibile) ? '<div class="muted small">I dati riservati (codice fiscale, IBAN, indirizzo, telefono…) li vede e li modifica solo l\'amministratore.</div>' : ''}
+    ${!isAdmin() && E.fields.some(f => f.sensibile) ? `<div class="muted small">${k === 'corsi' ? 'I conti del corso (introiti e costi) li vede e li modifica solo l\'amministratore.' : 'I dati riservati (codice fiscale, IBAN, indirizzo, telefono…) li vede e li modifica solo l\'amministratore.'}</div>` : ''}
     <form id="form" class="form" onsubmit="return false">${E.fields.filter(f => attivoPer(f, tipo) && !f.nascosto && (!f.sensibile || isAdmin()) && !(f.sistema && (!r || !rec[f.id]))).map(f => fieldHtml(f, rec[f.id] || (!r && f.default) || '', ro || f.sistema || (f.gestione && !gestore()) || (lockEmail && f.id === 'email'), k, r ? r.id : '', f.id === 'tipo' && k === 'fatture')).join('')}${terrField}</form>
     ${k === 'corsi' && r ? '<div id="partecipanti"><div class="loading small">Caricamento partecipanti…</div></div>' : ''}
     ${r ? `<div class="meta">${r.territorio ? 'Territorio: ' + esc(r.territorio) + ' · ' : ''}Creato da ${esc(r.proprietario)} il ${esc(fmtDate(r.creato))} · ultima modifica ${esc(fmtDate(r.aggiornato))} di ${esc(r.aggiornatoDa)}</div>` : ''}
@@ -401,7 +401,7 @@ async function openForm(k, id, tipoNuovo) {
       <button class="btn" onclick="closeModal()">Annulla</button>${ro ? '' : `<button class="btn primary" onclick="saveRec('${k}',${r ? `'${esc(r.id)}'` : 'null'},this)">Salva</button>`}</div>`);
   const first = $('#form input:not([disabled]), #form select:not([disabled])'); if (first && !r) first.focus();
   if (k === 'corsi' && r) corsoSezioni(r, true);
-  if (k === 'fatture' && r && S.me.approvatore && r.stato === 'Da approvare') $('#modal .actions').insertAdjacentHTML('afterbegin', `<button class="btn ok" onclick="praticaApprova('${esc(r.id)}','Approvata',this)">✓ Approva</button><button class="btn danger" onclick="praticaApprova('${esc(r.id)}','Respinta',this)">✕ Respingi</button>`);
+  if (k === 'fatture' && r) $('#modal .actions').insertAdjacentHTML('afterbegin', praticaBottoniModale(r));
 }
 function fileBoxHtml(f, v, ro, k, recId) {
   const files = parseFiles(v);
@@ -501,9 +501,10 @@ async function removeRec(k, id, btn) {
   if (!btn.dataset.c) { btn.dataset.c = '1'; btn.textContent = 'Clicca di nuovo per eliminare'; return; }
   btn.disabled = true;
   try {
-    await api('remove', { entity: k, id: id });
+    const res = await api('remove', { entity: k, id: id });
+    if (k === 'fatture') { closeModal(); return praticheDopo(res, 'Spostata nel cestino: si cancella da sola dopo 30 giorni'); }
     S.data[k] = (S.data[k] || []).filter(x => x.id !== id);
-    closeModal(); if (k === 'fatture') praticheDopo(); else renderList(k); toast('Eliminato');
+    closeModal(); renderList(k); toast('Eliminato');
   } catch (e) { toast(e.message, true); btn.disabled = false; }
 }
 async function exportCsv(k) {
@@ -627,13 +628,14 @@ async function openRimborso(id) {
       <h4>Dati per il pagamento</h4>
       <div class="mr"><span>Bonifico su Conto Corrente intestato a:</span>${inp('r_intestatario', 'w3')}</div>
       <div class="mr"><b>IBAN</b>${inp('r_iban', 'w3', 'text', 'IT00 A000 0000 0000 0000 0000 000')}</div>
-      ${r.approvatoDa ? `<h4>Approvazione</h4><div class="appbox ${r.stato === 'Respinta' ? 'no' : 'si'}">${esc(r.stato === 'Respinta' ? '✕ Respinta' : '✓ Approvata')} <span class="muted small">da ${esc(r.approvatoDa)} il ${esc(fmtDate(r.dataApprovazione))}</span></div>` : ''}
+      ${r.stato === 'Rifiutata' ? `<h4>Rifiuto</h4><div class="appbox no">✕ Rifiutata: ${esc(r.motivoRifiuto)} <span class="muted small">da ${esc(r.rifiutataDa)} il ${esc(fmtDate(String(r.rifiutataIl).slice(0, 10)))}</span></div>` : ''}
+      ${r.approvatoDa && r.stato !== 'Rifiutata' ? `<h4>Approvazione</h4><div class="appbox ${r.stato === 'Respinta' ? 'no' : 'si'}">${esc(r.stato === 'Respinta' ? '✕ Respinta' : '✓ Approvata')} <span class="muted small">da ${esc(r.approvatoDa)} il ${esc(fmtDate(r.dataApprovazione))}</span></div>` : ''}
       ${gest.length && (gestore() || S.me.approvatore) && r ? `<h4>Gestione</h4><div class="form">${gest.map(f => fieldHtml(f, v[f.id] || '', ro || (f.id === 'stato' ? !S.me.approvatore : !gestore()), k, r.id)).join('')}</div>` : ''}
     </form>
     ${r ? `<div class="meta">Creato da ${esc(r.proprietario)} il ${esc(fmtDate(r.creato))} · ultima modifica ${esc(fmtDate(r.aggiornato))} di ${esc(r.aggiornatoDa)}</div>` : ''}
     <div class="actions">${r && !ro ? `<button class="btn danger" onclick="removeRec('fatture','${esc(r.id)}',this)">Elimina</button>` : ''}<span class="sp"></span>
       <button class="btn" onclick="stampaRimborso()">Stampa / PDF</button><button class="btn" onclick="closeModal()">Annulla</button>
-      ${S.me.approvatore && r.stato === 'Da approvare' ? `<button class="btn danger" onclick="praticaApprova('${esc(r.id)}','Respinta',this)">✕ Respingi</button><button class="btn ok" onclick="praticaApprova('${esc(r.id)}','Approvata',this)">✓ Approva</button>` : ''}
+      ${r ? praticaBottoniModale(r) : ''}
       ${ro ? '' : `<button class="btn primary" onclick="saveRec('fatture','${esc(r.id)}',this)">Salva</button>`}</div>`);
   $('#modal .box').classList.add('wide');
   const form = $('#form');

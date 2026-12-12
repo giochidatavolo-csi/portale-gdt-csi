@@ -2,9 +2,12 @@
 /* Portale Giochi da Tavolo – CSI
  * Fatture e Rimborsi (pratiche per persona/ente con semaforo), I miei pagamenti, Bilancio. Dati tramite Pratiche.gs.
  */
-const STATI_PR = ['Bozza', 'Da compilare', 'Da approvare', 'Approvata', 'Inviata ad amministrazione', 'Pagata', 'Respinta'];
-const ST_CLS = { 'Bozza': 'grigio', 'Da compilare': 'rosso', 'Respinta': 'rosso', 'Da approvare': 'blu', 'Approvata': 'blu', 'Inviata ad amministrazione': 'giallo', 'Pagata': 'verde' };
-const ST_TXT = { 'Bozza': 'Bozza (non inviata)', 'Da compilare': 'Non ancora compilato', 'Respinta': 'Respinta', 'Da approvare': 'Da approvare', 'Approvata': 'Approvata', 'Inviata ad amministrazione': 'Inviato ad amministrazione', 'Pagata': 'Pagato' };
+const STATI_PR = ['Bozza', 'Da compilare', 'Da approvare', 'Approvata', 'Inviata ad amministrazione', 'Pagata', 'Rifiutata', 'Respinta'];
+const ST_CLS = { 'Bozza': 'grigio', 'Da compilare': 'rosso', 'Respinta': 'rosso', 'Rifiutata': 'viola', 'Da approvare': 'blu', 'Approvata': 'blu', 'Inviata ad amministrazione': 'giallo', 'Pagata': 'verde' };
+const ST_TXT = { 'Bozza': 'Bozza (non inviata)', 'Da compilare': 'Non ancora compilato', 'Respinta': 'Respinta', 'Rifiutata': 'Rifiutata', 'Da approvare': 'Da approvare', 'Approvata': 'Approvata', 'Inviata ad amministrazione': 'Inviato ad amministrazione', 'Pagata': 'Pagato' };
+const RIFIUTABILI = () => soloAmm() ? ['Inviata ad amministrazione'] : ['Da approvare', 'Approvata', 'Inviata ad amministrazione'];
+const LINKABILI = ['Bozza', 'Da compilare', 'Respinta', 'Rifiutata'];
+const CESTINO = '__cestino';
 const PR = { filtroCorso: '', filtroStato: '', q: '', sel: new Set() };
 const statoPill = s => `<span class="sem ${ST_CLS[s] || 'grigio'}">${esc(ST_TXT[s] || s || 'Bozza')}</span>`;
 const soloAmm = () => !!S.me && !isAdmin() && !!S.me.amministrazione;
@@ -23,7 +26,7 @@ async function renderPratiche(reload) {
   m.innerHTML = `<div class="toolbar"><div><h2>Fatture e Rimborsi</h2><div class="muted small">${soloAmm() ? 'Pratiche inviate all\'amministrazione: scaricale e segna quelle pagate.' : 'Una riga per persona o ente. Rosso: da compilare · Blu: da approvare/approvata · Giallo: inviata ad amministrazione · Verde: pagata.'}</div></div><div class="sp"></div>
       <input type="search" id="prq" placeholder="Cerca…" value="${esc(PR.q)}">
       <select id="prc"><option value="">Tutti i corsi</option>${corsi.map(id => `<option value="${esc(id)}" ${PR.filtroCorso === id ? 'selected' : ''}>${esc(corsoTitolo(id))}</option>`).join('')}<option value="-" ${PR.filtroCorso === '-' ? 'selected' : ''}>Senza corso</option></select>
-      <select id="prs"><option value="">Tutti gli stati</option>${STATI_PR.map(s => `<option value="${esc(s)}" ${PR.filtroStato === s ? 'selected' : ''}>${esc(ST_TXT[s])}</option>`).join('')}</select>
+      <select id="prs"><option value="">Tutti gli stati</option>${STATI_PR.map(s => `<option value="${esc(s)}" ${PR.filtroStato === s ? 'selected' : ''}>${esc(ST_TXT[s])}</option>`).join('')}${isAdmin() ? `<option value="${CESTINO}" ${PR.filtroStato === CESTINO ? 'selected' : ''}>🗑 Cestino (${S.data.fatture.filter(r => r.cestino).length})</option>` : ''}</select>
       <button class="btn" title="Aggiorna" onclick="renderPratiche(true)">↻</button>
       ${isAdmin() ? `<button class="btn primary" onclick="praticaNuovaForm()">+ Nuova pratica</button>${S.me.archivio ? `<a class="btn" href="${esc(S.me.archivio)}" target="_blank" rel="noopener">Archivio su Drive</a>` : ''}` : ''}</div>
     <div id="prBar" class="selbar"></div><div id="prList"></div>`;
@@ -34,7 +37,8 @@ async function renderPratiche(reload) {
 }
 function praticheFiltrate() {
   const q = PR.q.trim().toLowerCase();
-  return (S.data.fatture || []).filter(r => (!PR.filtroCorso || (PR.filtroCorso === '-' ? !r.corso : r.corso === PR.filtroCorso)) && (!PR.filtroStato || r.stato === PR.filtroStato) &&
+  const cest = PR.filtroStato === CESTINO;
+  return (S.data.fatture || []).filter(r => (cest ? !!r.cestino : !r.cestino) && (!PR.filtroCorso || (PR.filtroCorso === '-' ? !r.corso : r.corso === PR.filtroCorso)) && (cest || !PR.filtroStato || r.stato === PR.filtroStato) &&
     (!q || [r.personaNome, r.tipo, r.attivita, r.corsoTitolo, r.prestazione, r.ente].join(' ').toLowerCase().indexOf(q) >= 0));
 }
 function praticheLista() {
@@ -52,13 +56,15 @@ function praticheLista() {
         <td><a href="#" onclick="praticaApri('${esc(r.id)}');return false">${esc(r.tipo)}</a>${r.prestazione ? `<div class="muted small">${esc(r.prestazione)}</div>` : ''}</td>
         <td>${r.corso ? esc(corsoBreve(r.corso)) : esc(r.attivita || '')}</td>
         <td class="num">${r.importoPrevisto ? `<span class="muted small">prev. ${eur(r.importoPrevisto)}</span><br>` : ''}${importoPr(r)}</td>
-        <td>${statoPill(r.stato)}${r.modificheDati ? `<div class="small warn-t" title="Dati cambiati dalla persona e già aggiornati nel registro">⚠ ${esc(r.modificheDati)}</div>` : ''}</td>
+        <td>${r.cestino ? '<span class="sem grigio">Nel cestino</span>' : statoPill(r.stato)}${r.stato === 'Rifiutata' && !r.cestino ? `<div class="small no-t" title="Rifiutata da ${esc(r.rifiutataDa)}">✕ ${esc(r.motivoRifiuto)}${r.rifiutataDa && r.rifiutataDa !== S.me.user.email ? ' <span class="muted">(' + esc(r.rifiutataDa) + ')</span>' : ''}</div>` : ''}${r.modificheDati ? `<div class="small warn-t" title="Dati cambiati dalla persona e già aggiornati nel registro">⚠ ${esc(r.modificheDati)}</div>` : ''}</td>
         <td class="small muted">${praticaData(r)}</td>
         <td class="az">${praticaAzioni(r)}</td></tr>`).join('')}</tbody></table></div>`;
-  }).join('') : `<div class="note">Nessuna pratica${PR.q || PR.filtroCorso || PR.filtroStato ? ' con questi filtri' : ''}.${isAdmin() ? ' Creale con "+ Nuova pratica" o dalla scheda di un corso.' : ''}</div>`;
+  }).join('') : PR.filtroStato === CESTINO ? '<div class="note">Il cestino è vuoto. Le pratiche eliminate restano qui 30 giorni, poi si cancellano da sole.</div>' : `<div class="note">Nessuna pratica${PR.q || PR.filtroCorso || PR.filtroStato ? ' con questi filtri' : ''}.${isAdmin() ? ' Creale con "+ Nuova pratica" o dalla scheda di un corso.' : ''}</div>`;
   praticheBarra();
 }
 function praticaData(r) {
+  if (r.cestino) { const d = new Date(new Date(r.cestino).getTime() + 30 * 86400000); return 'si cancella il ' + esc(d.toLocaleDateString('it-IT')); }
+  if (r.stato === 'Rifiutata') return 'rifiutata il ' + esc(fmtDate(String(r.rifiutataIl).slice(0, 10)));
   if (r.stato === 'Da compilare') return r.linkAttivo ? 'link valido fino al ' + esc(fmtDate(String(r.linkScadenza).slice(0, 10))) : '<span class="warn-t">link scaduto</span>';
   if (r.stato === 'Pagata') return 'pagata il ' + esc(fmtDate(r.dataPagamento));
   if (r.stato === 'Inviata ad amministrazione') return 'inviata il ' + esc(fmtDate(String(r.inviataAmm).slice(0, 10)));
@@ -67,11 +73,50 @@ function praticaData(r) {
 }
 function praticaAzioni(r) {
   const id = esc(r.id), b = [];
+  if (r.cestino) return isAdmin() ? `<button class="btn small" onclick="praticheCestino(['${id}'],false)">↺ Ripristina</button>` : '';
   if (S.me.approvatore && r.tipo === 'Altra spesa' && ['Bozza', 'Da compilare'].indexOf(r.stato) >= 0 && Number(r.importo) > 0) b.push(`<button class="btn small ok" onclick="praticaApprova('${id}','Approvata',this)">✓ Approva spesa</button>`);
-  if (S.me.approvatore && r.stato === 'Da approvare') b.push(`<button class="btn small ok" onclick="praticaApprova('${id}','Approvata',this)">✓ Approva</button><button class="btn small danger" onclick="praticaApprova('${id}','Respinta',this)" title="Respingi: torna alla persona con un nuovo link">✕</button>`);
-  if (isAdmin() && ['Bozza', 'Da compilare', 'Respinta'].indexOf(r.stato) >= 0 && r.personaEmail) b.push(`<button class="btn small" onclick="praticheInviaLink(['${id}'])">${r.stato === 'Bozza' ? '✉ Invia link' : '↻ Reinvia'}</button>`);
-  if (['Da approvare', 'Approvata', 'Inviata ad amministrazione', 'Pagata'].indexOf(r.stato) >= 0) b.push(`<button class="btn small" title="Scarica il modulo in PDF" onclick="praticaPdf('${id}',this)">PDF</button>`);
+  if (S.me.approvatore && ['Da approvare', 'Rifiutata'].indexOf(r.stato) >= 0) b.push(`<button class="btn small ok" onclick="praticaApprova('${id}','Approvata',this)">✓ ${r.stato === 'Rifiutata' ? 'Riapprova' : 'Approva'}</button>`);
+  if (RIFIUTABILI().indexOf(r.stato) >= 0) b.push(`<button class="btn small danger" onclick="praticheRifiuta(['${id}'],this)" title="Rifiuta con un commento: la pratica torna all'amministratore">✕ Rifiuta</button>`);
+  if (isAdmin() && ['Bozza', 'Respinta'].indexOf(r.stato) >= 0 && !r.personaEmail && r.tipo !== 'Altra spesa') b.push(`<span class="warn-t small" title="Aggiungi l'email nel Registro persone per poter mandare il link">manca email</span>`);
+  if (isAdmin() && LINKABILI.indexOf(r.stato) >= 0 && r.personaEmail) b.push(r.stato === 'Rifiutata' ? `<button class="btn small" onclick="praticaRimanda('${id}')" title="Nuovo link alla persona con le modifiche da fare">✉ Rimanda alla persona</button>` : `<button class="btn small" onclick="praticheInviaLink(['${id}'])">${r.stato === 'Bozza' ? '✉ Invia link' : '↻ Reinvia'}</button>`);
+  if (['Da approvare', 'Approvata', 'Inviata ad amministrazione', 'Pagata', 'Rifiutata'].indexOf(r.stato) >= 0 && r.compilatoIl || ['Approvata', 'Inviata ad amministrazione', 'Pagata'].indexOf(r.stato) >= 0) b.push(`<button class="btn small" title="Scarica il modulo in PDF" onclick="praticaPdf('${id}',this)">PDF</button>`);
+  if (isAdmin()) b.push(`<button class="icon" title="Elimina (va nel cestino per 30 giorni)" onclick="praticheCestino(['${id}'],true)">🗑</button>`);
   return b.join(' ');
+}
+/** Bottoni in fondo alla scheda di una pratica (approva / rifiuta / rimanda). */
+function praticaBottoniModale(r) {
+  if (r.cestino) return isAdmin() ? `<button class="btn" onclick="praticheCestino(['${esc(r.id)}'],false)">↺ Ripristina dal cestino</button>` : '';
+  const id = esc(r.id), b = [];
+  if (RIFIUTABILI().indexOf(r.stato) >= 0) b.push(`<button class="btn danger" onclick="praticheRifiuta(['${id}'],this)">✕ Rifiuta</button>`);
+  if (isAdmin() && r.stato === 'Rifiutata' && r.personaEmail !== '') b.push(`<button class="btn" onclick="praticaRimanda('${id}')">✉ Rimanda alla persona</button>`);
+  if (S.me.approvatore && ['Da approvare', 'Rifiutata'].indexOf(r.stato) >= 0) b.push(`<button class="btn ok" onclick="praticaApprova('${id}','Approvata',this)">✓ ${r.stato === 'Rifiutata' ? 'Riapprova' : 'Approva'}</button>`);
+  return b.join('');
+}
+async function praticheRifiuta(ids, btn) {
+  ids = ids || [...PR.sel].filter(id => { const r = S.data.fatture.find(x => x.id === id); return r && RIFIUTABILI().indexOf(r.stato) >= 0; });
+  if (!ids.length) return;
+  const nomi = ids.map(id => (S.data.fatture.find(x => x.id === id) || {}).personaNome).join(', ');
+  const nota = prompt('Rifiuti ' + (ids.length === 1 ? 'la pratica di ' : ids.length + ' pratiche: ') + nomi + '.\nScrivi il motivo (obbligatorio). La pratica torna all\'amministratore' + (soloAmm() ? ', che riceve una mail.' : ': poi la correggi o la rimandi alla persona.'), '');
+  if (nota === null) return;
+  if (!nota.trim()) return toast('Scrivi il motivo del rifiuto', true);
+  if (btn) btn.disabled = true;
+  try { const r = await api('praticheRifiuta', { ids: ids, nota: nota.trim() }); PR.sel.clear(); closeModal(); praticheDopo(r, 'Rifiutate: ' + r.rifiutate); }
+  catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
+}
+async function praticaRimanda(id) {
+  const r = S.data.fatture.find(x => x.id === id); if (!r) return;
+  const nota = prompt('Nuovo link a ' + r.personaNome + ' (' + r.personaEmail + ').\nCosa deve correggere? (arriva nella mail)', r.motivoRifiuto || '');
+  if (nota === null) return;
+  if (!nota.trim()) return toast('Scrivi cosa deve correggere', true);
+  try { const x = await api('praticheInviaLink', { ids: [id], nota: nota.trim() }); closeModal(); praticheDopo(x, 'Link inviato a ' + r.personaEmail); }
+  catch (e) { toast(e.message, true); }
+}
+async function praticheCestino(ids, dentro) {
+  ids = ids || [...PR.sel];
+  if (!ids.length) return;
+  if (dentro && !confirm((ids.length === 1 ? 'Eliminare la pratica di ' + ((S.data.fatture.find(x => x.id === ids[0]) || {}).personaNome || '') : 'Eliminare ' + ids.length + ' pratiche') + '?\nVa nel cestino: la puoi ripristinare per 30 giorni, poi si cancella da sola.')) return;
+  try { const r = await api(dentro ? 'praticheCestina' : 'praticheRipristina', { ids: ids }); PR.sel.clear(); closeModal(); praticheDopo(r, (dentro ? 'Nel cestino: ' : 'Ripristinate: ') + r.spostate); }
+  catch (e) { toast(e.message, true); }
 }
 function praticheSel(inp) { if (inp.checked) PR.sel.add(inp.value); else PR.sel.delete(inp.value); praticheBarra(); }
 function praticheSelGruppo(inp, g) { document.querySelectorAll(`tr[data-g="${CSS.escape(g)}"] .prsel`).forEach(c => { c.checked = inp.checked; praticheSel(c); }); }
@@ -83,11 +128,14 @@ function praticheBarra() {
   const tot = L.reduce((s, r) => s + (Number(r.tipo === 'Ricevuta prestazione occasionale' && r.p_netto ? r.p_netto : r.importo) || 0), 0);
   b.classList.add('on');
   b.innerHTML = `<b>${L.length} selezionate</b> <span class="muted small">da pagare ${eur(tot)}</span><span class="sp"></span>
+    ${PR.filtroStato === CESTINO ? `<button class="btn small" onclick="praticheCestino(null,false)">↺ Ripristina (${L.length})</button>` : ''}
     ${isAdmin() && n(['Bozza', 'Da compilare', 'Respinta']) ? `<button class="btn small" onclick="praticheInviaLink()">✉ Invia link (${n(['Bozza', 'Da compilare', 'Respinta'])})</button>` : ''}
     ${isAdmin() && n(['Approvata', 'Inviata ad amministrazione']) ? `<button class="btn small primary" onclick="praticheAmm(this)">➜ Invia ad amministrazione (${n(['Approvata', 'Inviata ad amministrazione'])})</button>` : ''}
     ${n(['Da approvare', 'Approvata', 'Inviata ad amministrazione', 'Pagata']) ? `<button class="btn small" onclick="praticheZip(this)">⬇ Scarica ZIP</button>` : ''}
     ${n(soloAmm() ? ['Inviata ad amministrazione'] : ['Approvata', 'Inviata ad amministrazione']) ? `<button class="btn small ok" onclick="prPagate(true,this)">✓ Segna pagato</button>` : ''}
     ${n(['Pagata']) ? `<button class="btn small" onclick="prPagate(false,this)">Annulla pagato</button>` : ''}
+    ${n(RIFIUTABILI()) ? `<button class="btn small danger" onclick="praticheRifiuta(null,this)">✕ Rifiuta (${n(RIFIUTABILI())})</button>` : ''}
+    ${isAdmin() && PR.filtroStato !== CESTINO ? `<button class="btn small" onclick="praticheCestino(null,true)">🗑 Elimina (${L.length})</button>` : ''}
     <button class="btn small" onclick="PR.sel.clear();praticheLista()">Deseleziona</button>`;
 }
 function praticheDopo(r, msg) {
@@ -163,7 +211,7 @@ async function praticaNuovaForm(idCorso) {
       <div class="field"><label>Importo effettivo (€) <span class="muted small">solo per "Altra spesa" già nota</span></label><input name="importo" type="number" step="0.01" min="0"></div>
       <div class="field full"><label>Prestazione / spesa</label><input name="prestazione" placeholder="es. Docenza corso L1 – 2 giornate"></div>
       <div class="field full"><label>Nota per la persona (arriva nella mail)</label><textarea name="notaPersona" rows="2" placeholder="Per i rimborsi, se vuota: «Allega ricevute, scontrini, fatture, biglietti, Telepass ecc. in un unico file PDF.»"></textarea></div>
-      <div class="field full"><label class="chk"><input type="checkbox" name="invia"> Invia subito il link alla persona</label></div>
+      <div class="field full"><label class="chk"><input type="checkbox" name="invia" checked> Invia subito il link alla persona via mail</label></div>
     </form>
     <div class="actions"><span class="sp"></span><button class="btn" onclick="closeModal()">Annulla</button><button class="btn primary" onclick="praticaCrea(this)">Crea pratica</button></div>`);
   PR.persone = P;
@@ -190,7 +238,13 @@ async function praticaCrea(btn) {
   const x = { persona: p ? p.id : '', ente: ente ? f.ente.value.trim() : '', email: ente ? f.email.value.trim() : '', tipo: f.tipo.value, corso: f.corso.value,
     importoPrevisto: f.importoPrevisto.value, importo: f.importo.value, prestazione: f.prestazione.value.trim(), notaPersona: f.notaPersona.value.trim(), invia: f.invia.checked };
   btn.disabled = true;
-  try { praticheDopo(await api('praticaNuova', { pratica: x }), x.invia ? 'Pratica creata e link inviato' : 'Pratica creata (bozza)'); closeModal(); }
+  try {
+    const r = await api('praticaNuova', { pratica: x });
+    const msg = r.esito === 'inviato' ? 'Pratica creata e link inviato a ' + r.email
+      : r.esito === 'senzaEmail' ? 'Pratica creata, ma il link NON è partito: la persona non ha una email nel registro. Aggiungila e premi «Invia link».'
+      : 'Pratica creata come bozza: il link parte quando premi «Invia link».';
+    praticheDopo(r); closeModal(); toast(msg, r.esito === 'senzaEmail');
+  }
   catch (e) { toast(e.message, true); btn.disabled = false; }
 }
 
@@ -202,9 +256,9 @@ async function corsoPraticheCarica() {
 }
 function corsoPraticheHtml() {
   const b = $('#corsoPratiche'); if (!b) return;
-  const L = (S.data.fatture || []).filter(r => r.corso === CORSO.id);
+  const L = (S.data.fatture || []).filter(r => r.corso === CORSO.id && !r.cestino);
   const prev = L.reduce((s, r) => s + (Number(r.importoPrevisto || r.importo) || 0), 0), rich = L.filter(r => ['Da approvare', 'Approvata', 'Inviata ad amministrazione', 'Pagata'].indexOf(r.stato) >= 0).reduce((s, r) => s + (Number(r.importo) || 0), 0);
-  const bozze = L.filter(r => ['Bozza', 'Respinta'].indexOf(r.stato) >= 0 && r.personaEmail).map(r => r.id);
+  const bozze = L.filter(r => ['Bozza'].indexOf(r.stato) >= 0 && r.personaEmail).map(r => r.id);
   b.innerHTML = `<div class="sezione-tit"><h4>Pagamenti del corso (${L.length})</h4><span class="muted small">budget ${eur(prev)} · richiesto ${eur(rich)}</span><span class="sp"></span>
       <button class="btn small" onclick="corsoDaFormatori(this)">+ Pratiche per i formatori</button><button class="btn small" onclick="praticaNuovaForm('${esc(CORSO.id)}')">+ Aggiungi pratica</button>
       ${bozze.length ? `<button class="btn small primary" onclick="praticheInviaLink(${esc(JSON.stringify(bozze))})">✉ Invia link alle bozze (${bozze.length})</button>` : ''}</div>
@@ -229,7 +283,7 @@ async function renderMiei() {
     ${L.length ? `<div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Pratica</th><th>Iniziativa</th><th class="num">Importo</th><th>Stato</th><th></th></tr></thead><tbody>
       ${L.map(r => `<tr><td>${esc(r.tipo)}${r.prestazione ? `<div class="muted small">${esc(r.prestazione)}</div>` : ''}</td><td>${esc(r.corso || r.attivita || '')}</td>
         <td class="num">${r.importo ? eur(r.importo) : (r.importoPrevisto ? `<span class="muted">${eur(r.importoPrevisto)}</span>` : '—')}${r.netto ? `<div class="muted small">netto ${eur(r.netto)}</div>` : ''}</td>
-        <td>${statoPill(r.stato)}<div class="muted small">${r.stato === 'Pagata' ? 'il ' + esc(fmtDate(r.dataPagamento)) : r.stato === 'Da compilare' && r.linkScadenza ? 'entro il ' + esc(fmtDate(String(r.linkScadenza).slice(0, 10))) : ''}</div></td>
+        <td>${r.stato === 'Rifiutata' ? '<span class="sem blu">In verifica</span>' : statoPill(r.stato)}<div class="muted small">${r.stato === 'Pagata' ? 'il ' + esc(fmtDate(r.dataPagamento)) : r.stato === 'Da compilare' && r.linkScadenza ? 'entro il ' + esc(fmtDate(String(r.linkScadenza).slice(0, 10))) : ''}</div></td>
         <td>${['Da compilare', 'Respinta'].indexOf(r.stato) >= 0 ? `<button class="btn small primary" onclick="mioCompila('${esc(r.id)}',this)">Compila ora</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div></div>` : '<div class="note">Non hai pratiche di pagamento.</div>'}`;
 }
@@ -247,29 +301,55 @@ async function renderBilancio(reload) {
     try { PR.bil = await api('bilancio'); } catch (e) { m.innerHTML = `<div class="note err">${esc(e.message)}</div>`; return; }
   }
   if (S.tab !== 'bilancio') return;
-  const V = PR.bil.voci, T = k => V.reduce((s, v) => s + (Number(v[k]) || 0), 0);
+  const B = PR.bil, C = B.cassa || [];
+  if (PR.anno === undefined || (PR.anno && !C.some(x => x.anno === PR.anno))) PR.anno = B.annoCorrente || '';
+  const A = C.find(x => x.anno === PR.anno);
+  const V = B.voci.filter(v => !PR.anno || (v.id ? v.anno === PR.anno : false)), T = k => V.reduce((s, v) => s + (Number(v[k]) || 0), 0);
+  const EN = B.entrate.filter(e => !PR.anno || e.anno === PR.anno);
   const sal = v => `<b class="${v < 0 ? 'ecm-rosso' : 'ecm-verde'}">${eur(v)}</b>`;
-  m.innerHTML = `<div class="toolbar"><div><h2>Bilancio</h2><div class="muted small">Introiti = quota × partecipanti (incassati: senza chi ha "non ha pagato") + entrate extra. Spese = pratiche di pagamento (previste da budget, richieste, pagate).</div></div><div class="sp"></div>
+  const lbl = B.meseInizio === 1 ? 'Anno' : 'Stagione';
+  const costi = v => v.costiManuali !== undefined ? `${eur(v.costiManuali)}<div class="muted small">a mano</div>` : eur(v.speseRichieste);
+  m.innerHTML = `<div class="toolbar"><div><h2>Bilancio</h2><div class="muted small">Cassa per ${B.meseInizio === 1 ? 'anno solare' : 'stagione (settembre–agosto)'}: ogni corso conta nell'annualità della sua data. Se nel corso scrivi a mano "Introito totale" o "Costi totali", valgono quelli.</div></div><div class="sp"></div>
       <button class="btn" onclick="renderBilancio(true)">↻</button></div>
-    <div class="ecm-kpis">
-      <div class="ecm-kpi"><div class="t">Introiti incassati</div><div class="v">${eur(T('introitiIncassati') + T('entrateExtra'))}</div><div class="s">previsti ${eur(T('introitiPrevisti') + T('entrateExtra'))}</div></div>
-      <div class="ecm-kpi warn"><div class="t">Spese richieste</div><div class="v">${eur(T('speseRichieste'))}</div><div class="s">budget ${eur(T('spesePreviste'))} · pagate ${eur(T('spesePagate'))}</div></div>
-      <div class="ecm-kpi"><div class="t">Da pagare (approvate)</div><div class="v">${eur(T('daPagare'))}</div><div class="s">netto da bonificare</div></div>
-      <div class="ecm-kpi ${T('saldoAttuale') < 0 ? 'neg' : 'pos'}"><div class="t">Saldo attuale</div><div class="v">${eur(T('saldoAttuale'))}</div><div class="s">previsto ${eur(T('saldoPrevisto'))}</div></div></div>
-    <div class="panel"><div class="tbl-wrap"><table class="tbl small ecm-num"><thead><tr><th>Corso</th><th>Iscritti</th><th>Introiti incassati</th><th>Entrate extra</th><th>Budget spese</th><th>Spese richieste</th><th>Pagate</th><th>Saldo previsto</th><th>Saldo attuale</th></tr></thead><tbody>
-      ${V.map(v => `<tr><td>${v.id ? `<a href="#" onclick="go('corsi');setTimeout(()=>openForm('corsi','${esc(v.id)}'),400);return false">${esc(v.titolo)}</a> <span class="muted small">${esc(corsoBreve(v.id))}</span>` : esc(v.titolo)}</td>
-        <td>${v.id ? v.paganti + '/' + v.partecipanti : ''}</td><td>${eur(v.introitiIncassati)}${v.introitiPrevisti !== v.introitiIncassati ? `<div class="muted small">su ${eur(v.introitiPrevisti)}</div>` : ''}</td>
-        <td>${eur(v.entrateExtra)}</td><td>${eur(v.spesePreviste)}</td><td>${eur(v.speseRichieste)}</td><td>${eur(v.spesePagate)}</td><td>${sal(v.saldoPrevisto)}</td><td>${sal(v.saldoAttuale)}</td></tr>`).join('')}
-      <tr class="ecm-tot"><td>Totale</td><td></td><td>${eur(T('introitiIncassati'))}</td><td>${eur(T('entrateExtra'))}</td><td>${eur(T('spesePreviste'))}</td><td>${eur(T('speseRichieste'))}</td><td>${eur(T('spesePagate'))}</td><td>${sal(T('saldoPrevisto'))}</td><td>${sal(T('saldoAttuale'))}</td></tr>
+    <div class="cassa-head"><label class="small muted">${lbl}</label>
+      <select onchange="PR.anno=this.value;renderBilancio()">${C.slice().reverse().map(x => `<option value="${esc(x.anno)}" ${x.anno === PR.anno ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}<option value="" ${!PR.anno ? 'selected' : ''}>Tutte</option></select>
+      <span class="sp"></span><label class="small muted">Annualità</label>
+      <select onchange="cassaMese(this)"><option value="1" ${B.meseInizio === 1 ? 'selected' : ''}>Anno solare (gen–dic)</option><option value="9" ${B.meseInizio === 9 ? 'selected' : ''}>Stagione (set–ago)</option></select></div>
+    ${A ? `<div class="ecm-kpis">
+      <div class="ecm-kpi"><div class="t">Saldo iniziale ${esc(A.label)}</div><div class="v">${eur(A.saldoIniziale)}</div><div class="s">${A.saldoManuale ? 'scritto a mano' : 'dal saldo finale precedente'} · <a href="#" onclick="cassaSaldo('${esc(A.anno)}');return false">modifica</a></div></div>
+      <div class="ecm-kpi pos"><div class="t">Entrate</div><div class="v">${eur(A.entrate)}</div><div class="s">${A.corsi === 1 ? '1 corso' : A.corsi + ' corsi'} + entrate extra</div></div>
+      <div class="ecm-kpi warn"><div class="t">Uscite</div><div class="v">${eur(A.uscite)}</div><div class="s">pagate o scritte a mano${A.daPagare ? ' · da pagare ' + eur(A.daPagare) : ''}</div></div>
+      <div class="ecm-kpi ${A.saldoFinale < 0 ? 'neg' : 'pos'}"><div class="t">Saldo finale</div><div class="v">${eur(A.saldoFinale)}</div><div class="s">${A.daPagare ? 'dopo i pagamenti in sospeso ' + eur(A.saldoDopoPagamenti) : 'nessun pagamento in sospeso'}</div></div></div>` : ''}
+    <h3 style="margin-top:6px">Cassa per ${lbl.toLowerCase()}</h3>
+    <div class="panel"><div class="tbl-wrap"><table class="tbl small ecm-num cassa-tab"><thead><tr><th>${lbl}</th><th>Saldo iniziale</th><th>Entrate</th><th>Uscite</th><th>Saldo finale</th><th>Da pagare</th></tr></thead><tbody>
+      ${C.slice().reverse().map(x => `<tr class="${x.anno === PR.anno ? 'sel-anno' : ''}" style="cursor:pointer" onclick="PR.anno='${esc(x.anno)}';renderBilancio()"><td>${esc(x.label)}</td><td class="${x.saldoManuale ? 'man' : ''}">${eur(x.saldoIniziale)}</td><td>${eur(x.entrate)}</td><td>${eur(x.uscite)}</td><td>${sal(x.saldoFinale)}</td><td>${x.daPagare ? eur(x.daPagare) : '—'}</td></tr>`).join('')}
     </tbody></table></div></div>
+    <h3 style="margin-top:22px">Corsi ${PR.anno && A ? esc(A.label) : '(tutti)'}</h3>
+    <div class="panel"><div class="tbl-wrap"><table class="tbl small ecm-num"><thead><tr><th>Corso</th><th>Iscritti</th><th>Introiti</th><th>Entrate extra</th><th>Budget spese</th><th>Costi</th><th>Pagate</th><th>Saldo previsto</th><th>Saldo attuale</th></tr></thead><tbody>
+      ${V.map(v => `<tr><td>${v.id ? `<a href="#" onclick="go('corsi');setTimeout(()=>openForm('corsi','${esc(v.id)}'),400);return false">${esc(v.titolo)}</a> <span class="muted small">${esc(corsoBreve(v.id))}</span>` : esc(v.titolo)}</td>
+        <td>${v.id && !v.introitoManuale ? v.paganti + '/' + v.partecipanti : ''}</td><td>${eur(v.introitiIncassati)}${v.introitoManuale ? '<div class="muted small">a mano</div>' : v.introitiPrevisti !== v.introitiIncassati ? `<div class="muted small">su ${eur(v.introitiPrevisti)}</div>` : ''}</td>
+        <td>${eur(v.entrateExtra)}</td><td>${eur(v.spesePreviste)}</td><td>${costi(v)}</td><td>${eur(v.spesePagate)}</td><td>${sal(v.saldoPrevisto)}</td><td>${sal(v.saldoAttuale)}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Nessun corso in questa annualità.</td></tr>'}
+      ${V.length ? `<tr class="ecm-tot"><td>Totale</td><td></td><td>${eur(T('introitiIncassati'))}</td><td>${eur(T('entrateExtra'))}</td><td>${eur(T('spesePreviste'))}</td><td>${eur(V.reduce((s, v) => s + (v.costiManuali !== undefined ? v.costiManuali : v.speseRichieste), 0))}</td><td>${eur(T('spesePagate'))}</td><td>${sal(T('saldoPrevisto'))}</td><td>${sal(T('saldoAttuale'))}</td></tr>` : ''}
+    </tbody></table></div></div>
+    <div class="muted small" style="margin-top:6px">Per un corso già fatto apri la scheda del corso e scrivi "Introito totale" e "Costi totali": finiscono nella cassa del suo anno.</div>
     <h3 style="margin-top:22px">Entrate extra <span class="muted small">(contributi, sponsor, bandi…)</span></h3>
     <div class="panel"><div class="tbl-wrap"><table class="tbl small"><thead><tr><th>Data</th><th>Descrizione</th><th>Corso</th><th class="num">Importo</th><th></th></tr></thead><tbody>
-      ${PR.bil.entrate.map(e => `<tr><td>${esc(fmtDate(e.data))}</td><td>${esc(e.descrizione)}</td><td>${e.corso ? esc(corsoTitolo(e.corso)) : ''}</td><td class="num">${eur(e.importo)}</td><td><button class="icon" onclick="entrataDel('${esc(e.id)}')">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nessuna entrata extra.</td></tr>'}
+      ${EN.map(e => `<tr><td>${esc(fmtDate(e.data))}</td><td>${esc(e.descrizione)}</td><td>${e.corso ? esc(corsoTitolo(e.corso)) : ''}</td><td class="num">${eur(e.importo)}</td><td><button class="icon" onclick="entrataDel('${esc(e.id)}')">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nessuna entrata extra.</td></tr>'}
     </tbody></table></div>
     <form id="entf" class="ecm-composer" onsubmit="return false"><div class="row"><input name="descrizione" placeholder="Descrizione (es. Contributo comitato)"><input name="importo" type="number" step="0.01" placeholder="Importo €" style="max-width:130px;flex:none">
       <select name="corso" style="max-width:240px"><option value="">— nessun corso —</option>${(S.me.corsi || []).map(c => `<option value="${esc(c.id)}">${esc(c.titolo)}</option>`).join('')}</select><input name="data" type="date" style="max-width:160px;flex:none">
       <button class="btn primary" onclick="entrataAdd(this)">+ Aggiungi</button></div></form></div>
     <div class="muted small" style="margin-top:8px">Le spese extra (sala, hotel, materiale…) si inseriscono come pratica "Altra spesa" in Fatture e Rimborsi, collegata al corso.</div>`;
+}
+async function cassaSaldo(anno) {
+  const x = (PR.bil.cassa || []).find(c => c.anno === anno);
+  const v = prompt('Saldo iniziale di cassa per ' + (x ? x.label : anno) + ' (€).\nLascia vuoto per usare il saldo finale dell\'annualità precedente.', x && x.saldoManuale ? String(x.saldoIniziale) : '');
+  if (v === null) return;
+  try { PR.bil = await api('cassaImposta', { anno: anno, saldo: v.trim() }); renderBilancio(); toast('Saldo aggiornato'); } catch (e) { toast(e.message, true); }
+}
+async function cassaMese(sel) {
+  if (!confirm('Cambiare l\'annualità della cassa? I saldi iniziali scritti a mano vanno reinseriti.')) { sel.value = String(PR.bil.meseInizio); return; }
+  try { PR.bil = await api('cassaImposta', { meseInizio: Number(sel.value) }); PR.anno = undefined; renderBilancio(); } catch (e) { toast(e.message, true); }
 }
 async function entrataAdd(btn) {
   const f = $('#entf').elements; btn.disabled = true;
