@@ -74,11 +74,13 @@ function praticaData(r) {
 function praticaAzioni(r) {
   const id = esc(r.id), b = [];
   if (r.cestino) return isAdmin() ? `<button class="btn small" onclick="praticheCestino(['${id}'],false)">↺ Ripristina</button>` : '';
-  if (S.me.approvatore && r.tipo === 'Altra spesa' && ['Bozza', 'Da compilare'].indexOf(r.stato) >= 0 && Number(r.importo) > 0) b.push(`<button class="btn small ok" onclick="praticaApprova('${id}','Approvata',this)">✓ Approva spesa</button>`);
+  const ente = !r.persona && !!r.ente, doc = parseFiles(r.documento).length > 0;
+  if (['Fattura', 'Altra spesa'].indexOf(r.tipo) >= 0 && !doc && ['Bozza', 'Da compilare', 'Rifiutata'].indexOf(r.stato) >= 0 && ente) b.push(`<span class="warn-t small" title="Apri la pratica e carica la fattura arrivata per mail">manca la fattura</span>`);
+  if (S.me.approvatore && (r.tipo === 'Altra spesa' || ente) && ['Bozza', 'Da compilare'].indexOf(r.stato) >= 0 && Number(r.importo) > 0 && doc) b.push(`<button class="btn small ok" onclick="praticaApprova('${id}','Approvata',this)">✓ Approva</button>`);
   if (S.me.approvatore && ['Da approvare', 'Rifiutata'].indexOf(r.stato) >= 0) b.push(`<button class="btn small ok" onclick="praticaApprova('${id}','Approvata',this)">✓ ${r.stato === 'Rifiutata' ? 'Riapprova' : 'Approva'}</button>`);
   if (RIFIUTABILI().indexOf(r.stato) >= 0) b.push(`<button class="btn small danger" onclick="praticheRifiuta(['${id}'],this)" title="Rifiuta con un commento: la pratica torna all'amministratore">✕ Rifiuta</button>`);
-  if (isAdmin() && ['Bozza', 'Respinta'].indexOf(r.stato) >= 0 && !r.personaEmail && r.tipo !== 'Altra spesa') b.push(`<span class="warn-t small" title="Aggiungi l'email nel Registro persone per poter mandare il link">manca email</span>`);
-  if (isAdmin() && LINKABILI.indexOf(r.stato) >= 0 && r.personaEmail) b.push(r.stato === 'Rifiutata' ? `<button class="btn small" onclick="praticaRimanda('${id}')" title="Nuovo link alla persona con le modifiche da fare">✉ Rimanda alla persona</button>` : `<button class="btn small" onclick="praticheInviaLink(['${id}'])">${r.stato === 'Bozza' ? '✉ Invia link' : '↻ Reinvia'}</button>`);
+  if (isAdmin() && !ente && ['Bozza', 'Respinta'].indexOf(r.stato) >= 0 && !r.personaEmail && r.tipo !== 'Altra spesa') b.push(`<span class="warn-t small" title="Aggiungi l'email nel Registro persone per poter mandare il link">manca email</span>`);
+  if (isAdmin() && !ente && LINKABILI.indexOf(r.stato) >= 0 && r.personaEmail) b.push(r.stato === 'Rifiutata' ? `<button class="btn small" onclick="praticaRimanda('${id}')" title="Nuovo link alla persona con le modifiche da fare">✉ Rimanda alla persona</button>` : `<button class="btn small" onclick="praticheInviaLink(['${id}'])">${r.stato === 'Bozza' ? '✉ Invia link' : '↻ Reinvia'}</button>`);
   if (['Da approvare', 'Approvata', 'Inviata ad amministrazione', 'Pagata', 'Rifiutata'].indexOf(r.stato) >= 0 && r.compilatoIl || ['Approvata', 'Inviata ad amministrazione', 'Pagata'].indexOf(r.stato) >= 0) b.push(`<button class="btn small" title="Scarica il modulo in PDF" onclick="praticaPdf('${id}',this)">PDF</button>`);
   if (isAdmin()) b.push(`<button class="icon" title="Elimina (va nel cestino per 30 giorni)" onclick="praticheCestino(['${id}'],true)">🗑</button>`);
   return b.join(' ');
@@ -88,7 +90,9 @@ function praticaBottoniModale(r) {
   if (r.cestino) return isAdmin() ? `<button class="btn" onclick="praticheCestino(['${esc(r.id)}'],false)">↺ Ripristina dal cestino</button>` : '';
   const id = esc(r.id), b = [];
   if (RIFIUTABILI().indexOf(r.stato) >= 0) b.push(`<button class="btn danger" onclick="praticheRifiuta(['${id}'],this)">✕ Rifiuta</button>`);
-  if (isAdmin() && r.stato === 'Rifiutata' && r.personaEmail !== '') b.push(`<button class="btn" onclick="praticaRimanda('${id}')">✉ Rimanda alla persona</button>`);
+  const ente = !r.persona && !!r.ente;
+  if (S.me.approvatore && ente && ['Bozza', 'Da compilare'].indexOf(r.stato) >= 0 && Number(r.importo) > 0 && parseFiles(r.documento).length) b.push(`<button class="btn ok" onclick="praticaApprova('${id}','Approvata',this)">✓ Approva</button>`);
+  if (isAdmin() && !ente && r.stato === 'Rifiutata' && r.personaEmail) b.push(`<button class="btn" onclick="praticaRimanda('${id}')">✉ Rimanda alla persona</button>`);
   if (S.me.approvatore && ['Da approvare', 'Rifiutata'].indexOf(r.stato) >= 0) b.push(`<button class="btn ok" onclick="praticaApprova('${id}','Approvata',this)">✓ ${r.stato === 'Rifiutata' ? 'Riapprova' : 'Approva'}</button>`);
   return b.join('');
 }
@@ -156,7 +160,7 @@ async function praticaApprova(id, esito, btn) {
   if (esito === 'Respinta') { nota = prompt('Motivo (arriva a ' + (r ? r.personaNome : 'la persona') + ' con un nuovo link per correggere):', ''); if (nota === null) return; if (!nota.trim()) return toast('Scrivi il motivo', true); }
   else if (!confirm('Approvi ' + (r ? r.tipo.toLowerCase() + ' di ' + r.personaNome + ' (' + eur(r.importo) + ')' : 'la pratica') + '?')) return;
   if (btn) btn.disabled = true;
-  try { praticheDopo(await api('praticaApprova', { id: id, esito: esito, nota: nota }), esito === 'Approvata' ? 'Approvata' : 'Respinta: nuovo link inviato'); closeModal(); }
+  try { praticheDopo(await api('praticaApprova', { id: id, esito: esito, nota: nota }), esito !== 'Approvata' ? 'Respinta: nuovo link inviato' : r && ['Fattura', 'Altra spesa'].indexOf(r.tipo) >= 0 ? 'Approvata: l\'amministrazione la vede già nel portale' : 'Approvata'); closeModal(); }
   catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
 }
 async function praticheInviaLink(ids) {
@@ -204,21 +208,23 @@ async function praticaNuovaForm(idCorso) {
       <div class="field full" id="pnfP"><label>Persona</label><input name="persona" list="pnfList" placeholder="Scrivi cognome e nome…" oninput="pnfPersona()"><datalist id="pnfList">${P.map(p => `<option value="${esc((p.cognome + ' ' + p.nome).trim())}${p.email ? ' – ' + esc(p.email) : ''}">`).join('')}</datalist>
         <div class="muted small" id="pnfInfo">I dati della persona (anche IBAN e codice fiscale, se nel registro) vengono copiati nella pratica.</div></div>
       <div class="field hidden" id="pnfE"><label>Ente / fornitore</label><input name="ente"></div>
-      <div class="field hidden" id="pnfEm"><label>Email (facoltativa, per mandare il link)</label><input name="email" type="email"></div>
+      <div class="field full hidden" id="pnfEm"><label>Fattura di cortesia (PDF o immagine) <span class="muted small">quella che vi è arrivata per mail: resta nella pratica come storico</span></label><input type="file" name="documento" accept=".pdf,.xml,.p7m,.jpg,.jpeg,.png"></div>
+      <div class="field hidden" id="pnfNum"><label>Numero fattura</label><input name="numero"></div>
+      <div class="field hidden" id="pnfData"><label>Data fattura</label><input name="dataDoc" type="date"></div>
       <div class="field"><label>Tipo</label><select name="tipo">${['Ricevuta prestazione occasionale', 'Rimborso spese', 'Fattura', 'Altra spesa'].map(t => `<option>${t}</option>`).join('')}</select></div>
       <div class="field"><label>Corso</label><select name="corso"><option value="">— nessuno —</option>${corsi.map(c => `<option value="${esc(c.id)}" ${c.id === idCorso ? 'selected' : ''}>${esc(c.titolo)} · ${esc(corsoBreve(c.id))}</option>`).join('')}</select></div>
       <div class="field"><label>Importo previsto da budget (€)</label><input name="importoPrevisto" type="number" step="0.01" min="0"></div>
-      <div class="field"><label>Importo effettivo (€) <span class="muted small">solo per "Altra spesa" già nota</span></label><input name="importo" type="number" step="0.01" min="0"></div>
+      <div class="field"><label>Importo effettivo (€) <span class="muted small">per le fatture di enti già arrivate</span></label><input name="importo" type="number" step="0.01" min="0"></div>
       <div class="field full"><label>Prestazione / spesa</label><input name="prestazione" placeholder="es. Docenza corso L1 – 2 giornate"></div>
       <div class="field full"><label>Nota per la persona (arriva nella mail)</label><textarea name="notaPersona" rows="2" placeholder="Per i rimborsi, se vuota: «Allega ricevute, scontrini, fatture, biglietti, Telepass ecc. in un unico file PDF.»"></textarea></div>
-      <div class="field full"><label class="chk"><input type="checkbox" name="invia" checked> Invia subito il link alla persona via mail</label></div>
+      <div class="field full" id="pnfInvia"><label class="chk"><input type="checkbox" name="invia" checked> Invia subito il link alla persona via mail</label></div>
     </form>
     <div class="actions"><span class="sp"></span><button class="btn" onclick="closeModal()">Annulla</button><button class="btn primary" onclick="praticaCrea(this)">Crea pratica</button></div>`);
   PR.persone = P;
 }
 function pnfChi() {
   const e = $('#pnf').elements.chi.value === 'e';
-  $('#pnfP').classList.toggle('hidden', e); $('#pnfE').classList.toggle('hidden', !e); $('#pnfEm').classList.toggle('hidden', !e);
+  $('#pnfP').classList.toggle('hidden', e); ['#pnfE', '#pnfEm', '#pnfNum', '#pnfData'].forEach(id => $(id).classList.toggle('hidden', !e)); $('#pnfInvia').classList.toggle('hidden', e);
   if (e) $('#pnf').elements.tipo.value = 'Altra spesa';
 }
 function pnfTrova() {
@@ -235,12 +241,15 @@ async function praticaCrea(btn) {
   const f = $('#pnf').elements, ente = f.chi.value === 'e', p = ente ? null : pnfTrova();
   if (!ente && !p) return toast('Scegli la persona dall\'elenco', true);
   if (ente && !f.ente.value.trim()) return toast('Scrivi l\'ente', true);
-  const x = { persona: p ? p.id : '', ente: ente ? f.ente.value.trim() : '', email: ente ? f.email.value.trim() : '', tipo: f.tipo.value, corso: f.corso.value,
-    importoPrevisto: f.importoPrevisto.value, importo: f.importo.value, prestazione: f.prestazione.value.trim(), notaPersona: f.notaPersona.value.trim(), invia: f.invia.checked };
+  const x = { persona: p ? p.id : '', ente: ente ? f.ente.value.trim() : '', tipo: f.tipo.value, corso: f.corso.value,
+    importoPrevisto: f.importoPrevisto.value, importo: f.importo.value, prestazione: f.prestazione.value.trim(), notaPersona: f.notaPersona.value.trim(), invia: !ente && f.invia.checked };
+  if (ente) { x.numero = f.numero.value.trim(); x.dataDoc = f.dataDoc.value; }
   btn.disabled = true;
+  if (ente && f.documento.files[0]) { try { x.documento = await readFile(f.documento.files[0]); } catch (e) { btn.disabled = false; return toast(e.message, true); } }
   try {
     const r = await api('praticaNuova', { pratica: x });
-    const msg = r.esito === 'inviato' ? 'Pratica creata e link inviato a ' + r.email
+    const msg = r.esito === 'ente' ? (x.documento ? 'Pratica creata con la fattura: approvala e l\'amministrazione la vede' : 'Pratica creata: carica la fattura di cortesia prima di approvarla')
+      : r.esito === 'inviato' ? 'Pratica creata e link inviato a ' + r.email
       : r.esito === 'senzaEmail' ? 'Pratica creata, ma il link NON è partito: la persona non ha una email nel registro. Aggiungila e premi «Invia link».'
       : 'Pratica creata come bozza: il link parte quando premi «Invia link».';
     praticheDopo(r); closeModal(); toast(msg, r.esito === 'senzaEmail');

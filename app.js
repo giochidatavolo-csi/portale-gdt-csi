@@ -198,10 +198,13 @@ function loginView(msg) {
     ${msg ? `<div class="note err">${esc(msg)}</div>` : ''}
     <p class="small"><b>Hai un account Google (Gmail o email collegata a Google)?</b></p><div id="gbtn"></div>
     <div class="oppure"><span>oppure</span></div>
-    <p class="small"><b>Email di altri servizi (Libero, Hotmail, Yahoo…)</b>: ricevi un codice di accesso.</p>
+    <p class="small"><b>Email di altri servizi (Libero, Hotmail, Yahoo…)</b>: entra con la tua password.</p>
     <form id="otp" class="otp" onsubmit="return false">
-      <input type="email" name="email" placeholder="la-tua-email@libero.it" autocomplete="email" value="${esc(localStorage.getItem('pe') || '')}">
-      <button class="btn primary" id="otpBtn" onclick="codiceRichiedi(this)">Inviami il codice</button>
+      <input type="email" name="email" placeholder="la-tua-email@libero.it" autocomplete="username" value="${esc(localStorage.getItem('pe') || '')}">
+      <input type="password" name="password" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter')passwordEntra($('#pwBtn'))">
+      <button class="btn primary" id="pwBtn" onclick="passwordEntra(this)">Entra</button>
+      <p class="small muted" style="margin:6px 0 0">Primo accesso o password dimenticata? Ricevi un codice via email e poi scegli la password.</p>
+      <button class="btn" id="otpBtn" onclick="codiceRichiedi(this)">Inviami il codice</button>
       <div id="otpPasso2" class="hidden">
         <p class="small muted" id="otpInfo"></p>
         <input name="codice" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Codice di 6 cifre">
@@ -235,6 +238,37 @@ async function codiceRichiedi(btn) {
   } catch (e) { toast(e.message, true); btn.textContent = 'Inviami il codice'; }
   btn.disabled = false;
 }
+async function passwordEntra(btn) {
+  const f = $('#otp'), email = f.elements.email.value.trim().toLowerCase(), pw = f.elements.password.value;
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Scrivi la tua email', true);
+  if (!pw) return toast('Scrivi la password, oppure chiedi un codice via email', true);
+  btn.disabled = true; btn.textContent = 'Accesso…';
+  try {
+    const r = await apiAperta('passwordEntra', { email: email, password: pw });
+    localStorage.setItem('pe', email);
+    S.token = r.sessione; localStorage.setItem('ps', r.sessione); boot();
+  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Entra'; }
+}
+/** Chi entra con email e codice (non Google) sceglie o cambia la password del portale. */
+function passwordForm(primo) {
+  openModal(`<div class="head"><h2>${primo ? 'Scegli una password' : 'Cambia password'}</h2><button class="btn small" onclick="${primo ? 'passwordDopo()' : 'closeModal()'}">${primo ? 'Più tardi' : 'Chiudi'}</button></div>
+    ${primo ? '<p class="muted">Così la prossima volta entri con email e password, senza aspettare il codice.</p>' : ''}
+    <form id="pwf" class="form" onsubmit="return false">
+      <input type="text" name="username" value="${esc(S.me.user.email)}" autocomplete="username" hidden>
+      <div class="field full"><label>Nuova password <span class="muted small">(almeno 10 caratteri)</span></label><input type="password" name="p1" autocomplete="new-password"></div>
+      <div class="field full"><label>Ripeti la password</label><input type="password" name="p2" autocomplete="new-password"></div>
+    </form>
+    <div class="actions"><span class="sp"></span><button class="btn primary" onclick="passwordSalva(this)">Salva la password</button></div>`);
+}
+function passwordDopo() { sessionStorage.setItem('pwdopo', '1'); closeModal(); }
+async function passwordSalva(btn) {
+  const f = $('#pwf').elements;
+  if (f.p1.value.length < 10) return toast('La password deve avere almeno 10 caratteri', true);
+  if (f.p1.value !== f.p2.value) return toast('Le due password non coincidono', true);
+  btn.disabled = true;
+  try { await api('passwordImposta', { password: f.p1.value }); S.me.password = { attiva: true }; closeModal(); toast('Password salvata: la prossima volta entra con email e password'); shell(); renderTabs(); go(S.tab); }
+  catch (e) { toast(e.message, true); btn.disabled = false; }
+}
 async function codiceVerifica(btn) {
   const f = $('#otp');
   btn.disabled = true;
@@ -259,6 +293,7 @@ async function boot() {
   shell();
   if (!tabs().length) { $('#main').innerHTML = '<div class="note">Non hai ancora accesso a nessuna scheda. Chiedi all\'amministratore di abilitarti.</div>'; return; }
   go(S.tab && tabs().some(t => t.k === S.tab) ? S.tab : tabs()[0].k);
+  if (S.me.password && !S.me.password.attiva && !sessionStorage.getItem('pwdopo')) setTimeout(() => passwordForm(true), 400);
   // carica in sottofondo le altre schede, così quando le apri sono già pronte
   if (!ecmSolo() && !ammSolo()) setTimeout(() => Object.keys(S.me.entities).forEach(k => { if (k !== S.tab && k !== 'fatture') precarica(k).catch(() => {}); }), 300);
 }
@@ -287,7 +322,7 @@ function tabs() {
 function shell() {
   const u = S.me.user;
   app().innerHTML = `<header class="top"><div class="brand">${esc(C.TITOLO)}</div>
-    <div class="who"><span>${esc(u.nome || u.email)}</span><span class="role">${esc(ruoloLabel(u))}</span><button class="btn small" onclick="logout()">Esci</button></div></header>
+    <div class="who"><span>${esc(u.nome || u.email)}</span><span class="role">${esc(ruoloLabel(u))}</span>${S.me.password ? `<button class="btn small" onclick="passwordForm(false)">${S.me.password.attiva ? 'Password' : 'Scegli password'}</button>` : ''}<button class="btn small" onclick="logout()">Esci</button></div></header>
     <nav class="tabs" id="tabs"></nav><main id="main"></main><footer id="mailbar"></footer>`;
   mailBar();
 }
@@ -416,6 +451,10 @@ function fieldHtml(f, v, ro, k, recId, soloDoc) {
   else if (f.type === 'textarea') inp = `<textarea ${name} rows="3" ${dis}>${esc(v)}</textarea>`;
   else if (f.type === 'links') inp = `<textarea ${name} rows="3" ${dis} placeholder="Lezione 1 – Introduzione | https://youtu.be/...&#10;Lezione 2 | https://drive.google.com/...">${esc(v)}</textarea>${ro ? videoHtml(v) : ''}`;
   else if (f.type === 'select') inp = `<select ${name} ${dis}><option value="">—</option>${f.options.filter(o => !soloDoc || TIPI_RIMB.indexOf(o) < 0 || o === v).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  else if (f.type === 'multi') {
+    const sel = v.split(',').map(x => x.trim()).filter(Boolean), opts = f.options.concat(sel.filter(x => f.options.indexOf(x) < 0));
+    inp = `<div class="people" data-multi="${f.id}">${opts.map(o => `<label class="${sel.indexOf(o) >= 0 ? 'on' : ''}"><input type="checkbox" value="${esc(o)}" ${sel.indexOf(o) >= 0 ? 'checked' : ''} ${dis} onchange="this.parentNode.classList.toggle('on',this.checked)">${esc(o)}</label>`).join('')}</div>`;
+  }
   else if (f.type === 'corsi') {
     const sel = v.split(',').filter(Boolean), cs = (S.me.corsi || []).slice();
     sel.filter(id => !cs.some(c => c.id === id)).forEach(id => cs.push({ id: id, titolo: 'corso eliminato' }));
@@ -434,7 +473,7 @@ function fieldHtml(f, v, ro, k, recId, soloDoc) {
     const t = { email: 'email', tel: 'tel', url: 'url', date: 'date', number: 'number' }[f.type] || 'text';
     inp = `<input type="${t}" ${name} value="${esc(v)}" ${dis}>`;
   }
-  const full = f.type === 'textarea' || f.type === 'links' || f.type === 'persone' || f.type === 'corsi' || f.type === 'file';
+  const full = f.type === 'textarea' || f.type === 'links' || f.type === 'persone' || f.type === 'corsi' || f.type === 'file' || f.type === 'multi';
   return `<div class="field${full ? ' full' : ''}"><label>${esc(f.label)}${req}</label>${inp}</div>`;
 }
 function readFile(file) {
@@ -462,7 +501,10 @@ function readForm(E) {
   const form = $('#form'), rec = {};
   E.fields.forEach(f => {
     if (f.type === 'file') return;
-    if (f.type === 'persone' || f.type === 'corsi') {
+    if (f.type === 'multi') {
+      const box = form.querySelector(`[data-multi="${f.id}"]`);
+      if (box) rec[f.id] = [...box.querySelectorAll('input:checked')].map(i => i.value).join(', ');
+    } else if (f.type === 'persone' || f.type === 'corsi') {
       const box = form.querySelector(`[data-persone="${f.id}"]`);
       rec[f.id] = box ? [...box.querySelectorAll('input:checked')].map(i => i.value).join(',') : '';
     } else if (form.elements[f.id]) rec[f.id] = (form.elements[f.id].value || '').trim();   // campo non mostrato (es. riservato): non si manda, il server lo conserva
@@ -826,7 +868,13 @@ function openUser(email) {
       <div class="field full"><label>Note</label><textarea name="note" rows="2">${esc(u.note || '')}</textarea></div>
       ${accessoHtml(u)}
     </form>
-    <div class="actions"><span class="sp"></span><button class="btn" onclick="closeModal()">Annulla</button><button class="btn primary" onclick="saveUser(this)">Salva</button></div>`);
+    <div class="actions">${email ? `<button class="btn" title="Per chi entra con email e password: alla prossima entrata dovrà usare il codice via email e sceglierne una nuova" onclick="passwordAzzera('${esc(email)}',this)">Azzera password</button>` : ''}<span class="sp"></span><button class="btn" onclick="closeModal()">Annulla</button><button class="btn primary" onclick="saveUser(this)">Salva</button></div>`);
+}
+async function passwordAzzera(email, btn) {
+  if (!confirm('Azzerare la password di ' + email + '? Potrà rientrare con il codice via email e sceglierne una nuova.')) return;
+  btn.disabled = true;
+  try { await api('passwordAzzera', { email: email }); toast('Password azzerata'); } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
 }
 async function saveUser(btn) {
   const f = $('#form').elements;
