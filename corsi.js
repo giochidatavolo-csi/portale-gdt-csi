@@ -5,6 +5,7 @@
  * Dati tramite Corsi.gs (azioni "corso…").
  */
 const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+const XLSX_SRI = 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw';   // controllo di integrità: se il file sul CDN cambia, il browser non lo esegue
 const CORSO = { id: null, det: null, imp: null };
 
 /* ===================== VIDEO ===================== */
@@ -65,8 +66,10 @@ function corsoDisegna(r) {
       ${target ? `<div class="muted small">Spuntando "Superato" la persona passa a <b>${target}</b> nel Registro Operatori; togliendo la spunta torna al livello di prima.</div>` : ''}`
     : `<div class="muted small">Nessun partecipante. ${w ? 'Importali dall\'Excel dell\'Area Formazione, oppure collegali dalla scheda Operatori (campo "Corsi frequentati").' : ''}</div>`}
     ${d.formatori.length ? `<div class="muted small" style="margin-top:6px">Formatori: ${d.formatori.map(f => esc(f.nome) + (f.email ? '' : ' (senza email)')).join(', ')}</div>` : ''}
-    ${w ? mailHtml(r) : ''}`;
+    ${w ? mailHtml(r) : ''}
+    ${isAdmin() ? '<div id="corsoPratiche" class="mailbox"><div class="loading small">Caricamento pagamenti…</div></div>' : ''}`;
   if (w) mailConta();
+  if (isAdmin()) corsoPraticheCarica();
 }
 function apriOperatore(id) {
   precarica('operatori').then(() => openForm('operatori', id)).catch(e => toast(e.message, true));
@@ -162,7 +165,7 @@ const IMP_CAMPI = [
 const normH = v => String(v == null ? '' : v).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function caricaXlsx() {
   if (window.XLSX) return Promise.resolve();
-  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = XLSX_URL; s.onload = res; s.onerror = () => rej(new Error('Impossibile caricare il lettore Excel: controlla la connessione.')); document.head.appendChild(s); });
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = XLSX_URL; s.integrity = XLSX_SRI; s.crossOrigin = 'anonymous'; s.onload = res; s.onerror = () => rej(new Error('Impossibile caricare il lettore Excel: controlla la connessione.')); document.head.appendChild(s); });
 }
 function importaApri() {
   const b = $('#importBox'); if (!b) return;
@@ -246,9 +249,9 @@ async function daPagare() {
   const b = $('#dapagare'); if (!b) return;
   let L; try { L = await api('corsoDaPagare'); } catch (e) { b.innerHTML = ''; return; }
   if (!$('#dapagare')) return;
-  b.innerHTML = `<h3>Chi deve ancora pagare (${L.length})</h3>` + (L.length ? `<div class="panel"><div class="tbl-wrap"><table class="tbl small"><thead><tr><th>Cognome e nome</th><th>Corso</th><th>Quota</th><th>Email</th><th>Telefono</th><th></th></tr></thead><tbody>
+  b.innerHTML = `<h3>Chi deve ancora pagare (${L.length})</h3>` + (L.length ? `<div class="panel"><div class="tbl-wrap"><table class="tbl small"><thead><tr><th>Cognome e nome</th><th>Corso</th><th>Quota</th><th>Email</th>${isAdmin() ? '<th>Telefono</th>' : ''}<th></th></tr></thead><tbody>
     ${L.map(x => `<tr><td>${esc(x.cognome + ' ' + x.nome)}</td><td><a href="#" onclick="openForm('corsi','${esc(x.corso)}');return false">${esc(x.titolo)}</a> <span class="muted small">${esc(corsoBreve(x.corso))}</span></td>
-      <td>${x.quota ? eur(x.quota) : ''}</td><td>${x.email ? `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}</td><td>${esc(x.telefono || '')}</td>
+      <td>${x.quota ? eur(x.quota) : ''}</td><td>${x.email ? `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}</td>${isAdmin() ? `<td>${esc(x.telefono || '')}</td>` : ''}
       <td>${x.puoScrivere ? `<button class="btn small" onclick="segnaPagato('${esc(x.corso)}','${esc(x.op)}',this)">✓ Ha pagato</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div></div><div class="muted small">Per un sollecito a tutti: scheda Operatori → ✉ Comunicazione → "Solo chi deve ancora pagare un corso".</div>`
     : '<div class="muted small">Nessuno: tutti in regola.</div>');
