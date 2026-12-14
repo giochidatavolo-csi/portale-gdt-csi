@@ -311,7 +311,7 @@ const ammSolo = () => !!S.me && !isAdmin() && ruoliDi(S.me.user).every(r => r ==
 function tabs() {
   const keys = Object.keys(S.me.entities).concat(S.me.bandi === false ? [] : ['bandi']);
   keys.sort((a, b) => (ORDINE_SCHEDE.indexOf(a) + 1 || 99) - (ORDINE_SCHEDE.indexOf(b) + 1 || 99));
-  if (ammSolo()) return (S.me.entities.fatture ? [{ k: 'fatture', title: 'Fatture e Rimborsi' }] : []).concat(S.me.bandi === false ? [] : [{ k: 'bandi', title: 'Bandi' }]);
+  if (ammSolo()) return (S.me.entities.fatture ? [{ k: 'fatture', title: 'Fatture e Rimborsi' }] : []).concat(S.me.bandi === false ? [] : [{ k: 'bandi', title: 'Bandi' }], S.me.entities.bibliografia ? [{ k: 'bibliografia', title: 'Documentazione' }] : []);
   const t = ecmSolo() ? [] : keys.map(k => ({ k: k, title: k === 'bandi' ? 'Bandi' : S.me.entities[k].title }));
   if (isAdmin()) t.push({ k: 'bilancio', title: 'Bilancio' });
   if (ecmAccesso()) t.push({ k: 'ecm', title: 'ECM – Formazione' });
@@ -337,6 +337,7 @@ function go(k) {
   if (k === 'fatture') return renderPratiche();
   if (k === 'pagamenti') return renderMiei();
   if (k === 'bilancio') return renderBilancio();
+  if (k === 'bibliografia') return renderDocumentazione();
   renderEntity(k);
 }
 
@@ -389,6 +390,7 @@ function filtered(k) {
   });
 }
 function renderList(k) {
+  if (k === 'bibliografia') return renderDocumentazione();
   const E = S.me.entities[k], rows = filtered(k);
   const cols = E.list.map(id => E.fields.find(f => f.id === id)).filter(Boolean);
   const showTerr = nazionale() && !(k === 'anagrafica' && !isAdmin());
