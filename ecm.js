@@ -26,13 +26,14 @@ function ecmCalc(s, n) {
   const formatori = Math.max(g('formatoriMin'), Math.ceil(n / (g('capacita') || 1)));
   const c = {
     n: n, formatori: formatori, giornate: giornate, oreOnline: oreOnline, oreTot: oreOnline + g('orePresenza'),
-    incassi: n * g('prezzo'),
-    costoFormatori: formatori * g('compensoPresenza') + oreOnline * g('tariffa') * g('formatoriOnline'),
+    incassiLordi: n * g('prezzo'),
+    incassi: n * g('prezzo') / (1 + g('ivaQuota')),                    // la quota è IVA inclusa: al CSI resta il netto
+    costoFormatori: (formatori * g('compensoPresenza') + (g('costoOnline') > 0 ? g('costoOnline') : oreOnline * g('tariffa') * g('formatoriOnline'))) * (1 + g('oneri')),
     trasferta: formatori * g('trasferta'),
     hinovia: g('hinovia'),
     cancelleria: n * g('cancelleria'),
     varie: g('varie'),
-    sede: (n + formatori) * (giornate * g('pacchetto') + g('cena')) + g('allestimento'),
+    sede: g('sala') + (n + formatori) * (giornate * g('pacchetto') + g('cena')) + g('allestimento'),
     promo: g('promo')
   };
   c.costi = c.costoFormatori + c.trasferta + c.hinovia + c.cancelleria + c.varie + c.sede + c.promo;
@@ -131,8 +132,8 @@ function ecmPanoramica() {
   const D = S.ecm.data, C = [0, 1, 2].map(s => ecmCalc(s)), P = [0, 1, 2].map(ecmPareggio);
   const aperte = D.domande.filter(d => d.stato !== 'Risolta').length;
   const righe = [
-    ['Incassi', 'incassi'], ['Formatori (presenza + online/FAD)', 'costoFormatori'], ['Trasferta formatori', 'trasferta'], ['Provider Hinovia', 'hinovia'],
-    ['Cancelleria e gadget', 'cancelleria'], ['Varie ed eventuali', 'varie'], ['Sede (corsisti + formatori)', 'sede'], ['Promozione', 'promo']
+    ['Incassi (al netto dell\'IVA)', 'incassi'], ['Formatori (presenza + online/FAD, con oneri)', 'costoFormatori'], ['Trasferta formatori', 'trasferta'], ['Provider Hinovia', 'hinovia'],
+    ['Cancelleria e gadget', 'cancelleria'], ['Varie ed eventuali', 'varie'], ['Sede (sala + coffee break)', 'sede'], ['Promozione', 'promo']
   ];
   const kpi = (t, v, sub, cls) => `<div class="ecm-kpi ${cls || ''}"><div class="t">${t}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
   return `<div class="ecm-kpis">
