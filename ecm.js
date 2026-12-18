@@ -18,23 +18,27 @@ function ecmSolo() { return !!S.me && !isAdmin() && ruoliDi(S.me.user).every(r =
 /* ===================== DATI E CALCOLI ===================== */
 function ecmP(k) { const p = S.ecm.data.params[k]; return p ? p.v : (S.ecm.data.def.find(d => d.k === k) || {}).def; }
 function ecmVal(k, s) { const v = ecmP(k); return Array.isArray(v) ? Number(v[s]) || 0 : Number(v) || 0; }
+const ECM_IVA = 0.22;
 function ecmCalc(s, n) {
   const g = k => ecmVal(k, s);
   if (n == null) n = g('iscritti');
   const oreOnline = g('oreFad') + g('oreProgettazione') + g('oreProjectWork') + g('oreDebriefing');
   const giornate = Math.ceil(g('orePresenza') / (g('oreGiorno') || 8));
   const formatori = Math.max(g('formatoriMin'), Math.ceil(n / (g('capacita') || 1)));
+  const sogg = ecmP('regimeIva') === 'Soggetto a IVA', iva = sogg ? 1 + ECM_IVA : 1, senzaIva = x => x / iva;
+  const netti = formatori * g('compensoPresenza') + (g('costoOnline') > 0 ? g('costoOnline') : oreOnline * g('tariffa') * g('formatoriOnline'));
   const c = {
-    n: n, formatori: formatori, giornate: giornate, oreOnline: oreOnline, oreTot: oreOnline + g('orePresenza'),
+    n: n, soggettoIva: sogg, formatori: formatori, giornate: giornate, oreOnline: oreOnline, oreTot: oreOnline + g('orePresenza'),
     incassiLordi: n * g('prezzo'),
-    incassi: n * g('prezzo') / (1 + g('ivaQuota')),                    // la quota è IVA inclusa: al CSI resta il netto
-    costoFormatori: (formatori * g('compensoPresenza') + (g('costoOnline') > 0 ? g('costoOnline') : oreOnline * g('tariffa') * g('formatoriOnline'))) * (1 + g('oneri')),
+    // IVA: soggetto → la quota (IVA inclusa) vale 1/1,22 e l'IVA sui costi si recupera; esente → incassi interi e IVA sui costi a carico
+    incassi: n * g('prezzo') / iva,
+    costoFormatori: netti * (1 + g('oneri')) + (sogg ? 0 : netti * g('quotaIvaFormatori') * ECM_IVA),
     trasferta: formatori * g('trasferta'),
-    hinovia: g('hinovia'),
-    cancelleria: n * g('cancelleria'),
-    varie: g('varie'),
-    sede: g('sala') + (n + formatori) * (giornate * g('pacchetto') + g('cena')) + g('allestimento'),
-    promo: g('promo')
+    hinovia: senzaIva(g('hinovia')),
+    cancelleria: senzaIva(n * g('cancelleria')),
+    varie: senzaIva(g('varie')),
+    sede: senzaIva(g('sala') + (n + formatori) * (giornate * g('pacchetto') + g('cena')) + g('allestimento')),
+    promo: senzaIva(g('promo'))
   };
   c.costi = c.costoFormatori + c.trasferta + c.hinovia + c.cancelleria + c.varie + c.sede + c.promo;
   c.utile = c.incassi - c.costi;
@@ -132,7 +136,7 @@ function ecmPanoramica() {
   const D = S.ecm.data, C = [0, 1, 2].map(s => ecmCalc(s)), P = [0, 1, 2].map(ecmPareggio);
   const aperte = D.domande.filter(d => d.stato !== 'Risolta').length;
   const righe = [
-    ['Incassi (al netto dell\'IVA)', 'incassi'], ['Formatori (presenza + online/FAD, con oneri)', 'costoFormatori'], ['Trasferta formatori', 'trasferta'], ['Provider Hinovia', 'hinovia'],
+    [ecmP('regimeIva') === 'Soggetto a IVA' ? 'Incassi (senza IVA)' : 'Incassi', 'incassi'], ['Formatori (presenza + online/FAD, con oneri)', 'costoFormatori'], ['Trasferta formatori', 'trasferta'], ['Provider Hinovia', 'hinovia'],
     ['Cancelleria e gadget', 'cancelleria'], ['Varie ed eventuali', 'varie'], ['Sede (sala + coffee break)', 'sede'], ['Promozione', 'promo']
   ];
   const kpi = (t, v, sub, cls) => `<div class="ecm-kpi ${cls || ''}"><div class="t">${t}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
