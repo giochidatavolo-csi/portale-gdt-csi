@@ -24,11 +24,13 @@ function ecmCalc(s, n) {
   if (n == null) n = g('iscritti');
   const oreOnline = g('oreFad') + g('oreProgettazione') + g('oreProjectWork') + g('oreDebriefing');
   const giornate = Math.ceil(g('orePresenza') / (g('oreGiorno') || 8));
-  const formatori = Math.max(g('formatoriMin'), Math.ceil(n / (g('capacita') || 1)));
+  const gruppi = Math.ceil(n / (g('capacita') || 1));                 // 1 formatore ogni N corsisti (presenza e lavori di gruppo online)
+  const formatori = Math.max(g('formatoriMin'), gruppi);
   const sogg = ecmP('regimeIva') === 'Soggetto a IVA', iva = sogg ? 1 + ECM_IVA : 1, senzaIva = x => x / iva;
-  const netti = formatori * g('compensoPresenza') + (g('costoOnline') > 0 ? g('costoOnline') : oreOnline * g('tariffa') * g('formatoriOnline'));
+  const oreFormatore = g('oreFad') * g('formatoriFad') + g('orePresenza') * formatori + (g('oreProgettazione') + g('oreProjectWork')) * gruppi + g('oreDebriefing') * Math.max(g('formatoriRestituzione'), gruppi);
+  const netti = oreFormatore * g('tariffa');
   const c = {
-    n: n, soggettoIva: sogg, formatori: formatori, giornate: giornate, oreOnline: oreOnline, oreTot: oreOnline + g('orePresenza'),
+    n: n, soggettoIva: sogg, formatori: formatori, gruppi: gruppi, oreFormatore: oreFormatore, giornate: giornate, oreOnline: oreOnline, oreTot: oreOnline + g('orePresenza'),
     incassiLordi: n * g('prezzo'),
     // IVA: soggetto → la quota (IVA inclusa) vale 1/1,22 e l'IVA sui costi si recupera; esente → incassi interi e IVA sui costi a carico
     incassi: n * g('prezzo') / iva,
